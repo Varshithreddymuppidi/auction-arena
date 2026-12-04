@@ -1,0 +1,227 @@
+import { RULES, createTeams } from '../data/teams'
+import { players as playerPool } from '../data/players'
+import type { Action, AuctionState, Player, Team } from './types'
+
+const DEFAULT_SEED = 0x1a2b3c4d
+const roundMoney = (amount: number) => Math.round((amount + Number.EPSILON) * 100) / 100
+const userTeam = (s: AuctionState) => s.teams.find(t => t.isUser)!
+const currentPlayer = (s: AuctionState) => s.players[s.lotIndex]
+
+function random(seed: number): { value: number; seed: number } {
+  let next = seed >>> 0
+  next ^= next << 13
+  next ^= next >>> 17
+  next ^= next << 5
+  next >>>= 0
+  if (next === 0) next = DEFAULT_SEED
+  return { value: next / 0x1_0000_0000, seed: next }
+}
+
+function randomIndex(seed: number, size: number): { index: number; seed: number } {
+  const range = 0xffff_ffff
+  const limit = Math.floor(range / size) * size
+  let draw = random(seed)
+  while (draw.seed - 1 >= limit) draw = random(draw.seed)
+  return { index:(draw.seed - 1) % size, seed:draw.seed }
+}
+
+function shuffle<T>(items: T[], seed: number): { items: T[]; seed: number } {
+  const shuffled = [...items]
+  let nextSeed = seed
+  for (let i = shuffled.length - 1; i > 0; i -= 1) {
+    const draw = randomIndex(nextSeed, i + 1)
+    nextSeed = draw.seed
+    const j = draw.index
+    ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
+  }
+  return { items: shuffled, seed: nextSeed }
+}
+
+function orderPool(seed: number): { items: Player[]; seed: number } {
+  let nextSeed = seed
+  const marquee = shuffle(playerPool.filter(player => player.rating >= 93), nextSeed)
+  nextSeed = marquee.seed
+  const ordered = [...marquee.items]
+  const categories: Player['category'][] = ['Capped Indian', 'Capped Overseas', 'Uncapped Indian', 'Uncapped Overseas']
+  const roles: Player['role'][] = ['Batter', 'WK-Batter', 'All-rounder', 'Bowler']
+  for (const category of categories) {
+    for (const role of roles) {
+      const group = shuffle(playerPool.filter(player => player.rating < 93 && player.category === category && player.role === role), nextSeed)
+      nextSeed = group.seed
+      ordered.push(...group.items)
+    }
+  }
+  return { items:ordered, seed:nextSeed }
+}
+
+const lotSeconds = (s: AuctionState) => s.secondChanceStarted ? Math.ceil(RULES.openSeconds / 2) : RULES.openSeconds
+const bidSeconds = (s: AuctionState) => s.secondChanceStarted ? Math.ceil(RULES.bidSeconds / 2) : RULES.bidSeconds
+
+export function fairValue(player: Player): number {
+  const ratingCurve = Math.max(0, (player.rating - 80) / 16)
+  const ratingValue = 0.5 + (ratingCurve ** 2.2) * 22
+  const overseas = player.category.endsWith('Overseas')
+  return roundMoney(Math.max(player.basePrice, ratingValue * (player.role === 'WK-Batter' ? 1.1 : 1) * (overseas ? 0.9 : 1), RULES.minPrice))
+}
+
+export function nextBidAmount(currentBid: number, basePrice: number): number {
+  if (currentBid <= 0) return roundMoney(Math.max(RULES.minPrice, basePrice))
+  const increment = currentBid < 1 ? 0.05 : currentBid < 2 ? 0.1 : currentBid < 5 ? 0.25 : currentBid < 10 ? 0.5 : 1
+  return roundMoney(currentBid + increment)
+}
+
+function bidReserve(team: Team): number {
+  return Math.max(0, team.minSquad - team.players.length - 1) * RULES.minPrice
+}
+
+function eligible(team: Team, player: Player, amount: number): boolean {
+  return team.players.length < team.maxSquad
+    && (!player.category.endsWith('Overseas') || team.players.filter(p => p.category.endsWith('Overseas')).length < team.maxOverseas)
+    && team.remaining - amount + 0.000001 >= bidReserve(team)
+}
+
+function prepareAI(s: AuctionState): AuctionState {
+  const player = currentPlayer(s)
+  if (!player) return { ...s, ai:{} }
+  let seed = s.seed
+  const ai: Record<string, number> = {}
+  const styleFactor = { aggressive:1.2, balanced:1, value:0.85 } as const
+  for (const team of s.teams) {
+    if (team.isUser) continue
+    const interest = random(seed)
+    seed = interest.seed
+    if (interest.value < 0.12) {
+      ai[team.id] = 0
+      continue
+    }
+    const variation = random(seed)
+    seed = variation.seed
+    const roleCount = team.players.filter(p => p.role === player.role).length
+    const roleNeed = roleCount === 0 ? 1.2 : roleCount < 2 ? 1.05 : 0.8
+    const slotsLeft = Math.max(0, team.maxSquad - team.players.length)
+    const affordability = Math.max(0, team.remaining - bidReserve(team))
+    const purseCap = slotsLeft > 0 ? Math.max(2.5 * team.remaining / slotsLeft, player.basePrice) : 0
+    const willingness = fairValue(player) * roleNeed * styleFactor[team.style] * (0.75 + variation.value * 0.5)
+    ai[team.id] = roundMoney(Math.max(0, Math.min(willingness, purseCap, affordability)))
+  }
+  return { ...s, ai, seed }
+}
+
+export const initialState = (seed = DEFAULT_SEED): AuctionState => {
+  const ordered = orderPool(seed)
+  return {
+    teams:createTeams(), players:ordered.items, phase:'lobby', lotIndex:0,
+    currentBid:0, leaderId:null, seconds:RULES.openSeconds, maxSeconds:RULES.openSeconds, bidHistory:[], results:[], userPassed:false,
+    announcement:null, hammer:0, ai:{}, seed:ordered.seed, unsoldPlayers:[], secondChanceStarted:false,
+  }
+}
+
+function nextLot(s: AuctionState, soldTo: string | null, price: number): AuctionState {
+  const player = currentPlayer(s)
+  if (!player) return s
+  const result = { player, soldTo, price:roundMoney(price) }
+  const teams = soldTo
+    ? s.teams.map(team => team.id === soldTo ? { ...team, remaining:roundMoney(team.remaining - price), players:[...team.players, { ...player, purchasePrice:roundMoney(price) }] } : team)
+    : s.teams
+  const results = [...s.results, result]
+  const lotIndex = s.lotIndex + 1
+  return {
+    ...s, teams, results, lotIndex, phase:'result', currentBid:0, leaderId:null,
+    seconds:lotSeconds(s), maxSeconds:lotSeconds(s), bidHistory:[], userPassed:false, ai:{},
+    unsoldPlayers:!soldTo && !s.secondChanceStarted ? [...s.unsoldPlayers, player] : s.unsoldPlayers,
+    hammer:s.hammer + 1,
+    announcement:soldTo
+      ? { text:`${player.name} SOLD to ${teams.find(t => t.id === soldTo)?.short} for ₹${roundMoney(price)} Cr`, type:'sold' }
+      : { text:`${player.name} goes UNSOLD`, type:'unsold' },
+  }
+}
+
+function placeBid(s: AuctionState, teamId: string): AuctionState {
+  if (teamId === s.leaderId) return s
+  const player = currentPlayer(s)
+  const team = s.teams.find(t => t.id === teamId)
+  if (!team || !player || !eligible(team, player, nextBidAmount(s.currentBid, player.basePrice))) return s
+  if (team.isUser && s.userPassed) return s
+  const amount = nextBidAmount(s.currentBid, player.basePrice)
+  return {
+    ...s, currentBid:amount, leaderId:teamId, seconds:bidSeconds(s), maxSeconds:bidSeconds(s),
+    bidHistory:[...s.bidHistory, { teamId, amount, at:s.hammer * 1000 + s.bidHistory.length }], announcement:null,
+  }
+}
+
+export function reducer(s: AuctionState, action: Action): AuctionState {
+  switch (action.type) {
+    case 'SELECT_TEAM':
+      return s.phase === 'lobby' && s.teams.some(team => team.id === action.teamId)
+        ? { ...s, teams:s.teams.map(team => ({ ...team, isUser:team.id === action.teamId })) }
+        : s
+    case 'START':
+      return s.phase === 'lobby' ? prepareAI({ ...s, phase:'live', seconds:lotSeconds(s), maxSeconds:lotSeconds(s), announcement:{ text:'The auction is live. Let the bidding begin.', type:'info' } }) : s
+    case 'TOGGLE_PAUSE': return s.phase === 'live' ? { ...s, phase:'paused' } : s.phase === 'paused' ? { ...s, phase:'live' } : s
+    case 'RESET': return initialState()
+    case 'NEXT_LOT': {
+      if (s.phase !== 'result') return s
+      if (s.teams.every(team => team.players.length >= team.maxSquad)) return { ...s, phase:'complete', announcement:null }
+      if (s.lotIndex >= s.players.length) {
+        if (!s.secondChanceStarted && s.unsoldPlayers.length) {
+          return prepareAI({ ...s, players:[...s.players, ...s.unsoldPlayers], unsoldPlayers:[], secondChanceStarted:true, phase:'live', announcement:null, seconds:Math.ceil(RULES.openSeconds / 2), maxSeconds:Math.ceil(RULES.openSeconds / 2) })
+        }
+        return { ...s, phase:'complete', announcement:null }
+      }
+      return prepareAI({ ...s, phase:'live', announcement:null, seconds:lotSeconds(s), maxSeconds:lotSeconds(s) })
+    }
+    case 'BID': return s.phase === 'live' ? placeBid(s, action.teamId) : s
+    case 'AI_TURN': {
+      if (s.phase !== 'live' || action.teamId === s.leaderId) return s
+      const team = s.teams.find(t => t.id === action.teamId && !t.isUser)
+      const player = currentPlayer(s)
+      if (!team || !player) return s
+      const amount = nextBidAmount(s.currentBid, player.basePrice)
+      if (!eligible(team, player, amount) || amount > (s.ai[team.id] ?? 0)) return s
+      const hesitation = random(s.seed)
+      const advanced = { ...s, seed:hesitation.seed }
+      return hesitation.value < 0.4 ? advanced : placeBid(advanced, team.id)
+    }
+    case 'PASS': return s.phase === 'live' && s.leaderId !== userTeam(s).id ? { ...s, userPassed:true, announcement:{ text:'You are out on this player', type:'info' } } : s
+    case 'TICK': {
+      if (s.phase !== 'live') return s
+      if (s.seconds > 1) return { ...s, seconds:s.seconds - 1 }
+      return nextLot(s, s.leaderId, s.currentBid)
+    }
+    case 'CLEAR_ANNOUNCEMENT': return { ...s, announcement:null }
+  }
+}
+
+export const getCurrentPlayer = (s: AuctionState) => s.players[s.lotIndex] ?? null
+export const getUserTeam = (s: AuctionState) => userTeam(s)
+export const getTeam = (s: AuctionState, id: string | null) => s.teams.find(t => t.id === id) ?? null
+export const canUserBid = (s: AuctionState) => {
+  const player = getCurrentPlayer(s)
+  const team = userTeam(s)
+  if (!player || s.phase !== 'live' || s.userPassed || s.leaderId === team.id) return false
+  return eligible(team, player, nextBidAmount(s.currentBid, player.basePrice))
+}
+export const soldCount = (s: AuctionState) => s.results.filter(result => result.soldTo).length
+
+export function getCallout(s: AuctionState): string | null {
+  if (s.phase !== 'live' || !s.leaderId) return null
+  if (s.seconds <= 2) return 'FINAL CALL'
+  if (s.seconds <= 4) return 'GOING TWICE'
+  if (s.seconds <= 6) return 'GOING ONCE'
+  return null
+}
+
+export function getEligibleAITeamIds(s: AuctionState): string[] {
+  const player = currentPlayer(s)
+  if (!player || s.phase !== 'live') return []
+  const amount = nextBidAmount(s.currentBid, player.basePrice)
+  return s.teams.filter(team => !team.isUser && team.id !== s.leaderId
+    && eligible(team, player, amount) && amount <= (s.ai[team.id] ?? 0)).map(team => team.id)
+}
+
+export function pickSeededAITeamId(s: AuctionState): string | null {
+  const candidates = getEligibleAITeamIds(s)
+  if (!candidates.length) return null
+  const draw = randomIndex(random(s.seed).seed, candidates.length)
+  return candidates[draw.index]
+}
