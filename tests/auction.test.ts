@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_PURSE_SETTINGS, RULES } from '../src/data/teams'
 import { players } from '../src/data/players'
+import { DEFAULT_RETAINED_PRICE_SETTINGS, getModePlayers, IPL_2027, IPL_2027_AUCTION_PLAYERS, MINIMUM_SCRATCH_PURSE, RETAINED_PRICE_FLOOR } from '../src/data/ipl2027'
 import { canUserBid, getAuctionAnalytics, getEligibleAITeamIds, initialState, reducer } from '../src/domain/auction'
 import type { AuctionState, Player, PurseSettings } from '../src/domain/types'
 
@@ -41,6 +42,8 @@ describe('auction purse configuration', () => {
     expect(tailored.teams.find(team => team.id === 'csk')?.purse).toBe(110)
     expect(tailored.teams.find(team => team.id === 'mi')?.purse).toBe(75)
     expect(tailored.teams.find(team => team.id === 'rcb')?.purse).toBe(90)
+    const floorApplied = reducer(tailored, { type:'CONFIGURE_PURSE', settings:{ ...tailored.purseSettings, commonPurse:1, teamPurses:{ ...tailored.purseSettings.teamPurses, csk:1 } } })
+    expect(floorApplied.teams.every(team => team.purse >= MINIMUM_SCRATCH_PURSE)).toBe(true)
   })
 
   it('preserves selected franchise and purse settings after reset', () => {
@@ -74,6 +77,99 @@ describe('auction purse configuration', () => {
     const fullRoster = { ...user, players:Array.from({ length:25 }, (_, index) => ({ ...players[0], id:`owned-${index}` })) }
     expect(canUserBid({ ...state, teams:state.teams.map(team => team.id === user.id ? fullOverseas : team) })).toBe(false)
     expect(canUserBid({ ...state, teams:state.teams.map(team => team.id === user.id ? fullRoster : team) })).toBe(false)
+  })
+})
+
+describe('auction mode selection and official 2027 pools', () => {
+  it('loads exactly 282 auction-listed players and retains 184 players at their original franchises in mini mode', () => {
+    const state = reducer(initialState(), { type:'SET_MODE', mode:'mini-2027' })
+    expect(state.mode).toBe('mini-2027')
+    expect(state.players).toHaveLength(282)
+    expect(new Set(state.players.map(player => player.id)).size).toBe(282)
+    const listedIds = new Set(state.players.map(player => player.id))
+    expect(state.teams.reduce((sum, team) => sum + team.players.length, 0)).toBe(184)
+    for (const franchise of IPL_2027.franchises) {
+      const team = state.teams.find(candidate => candidate.id === franchise.id)!
+      expect(team.players.map(player => player.id).sort()).toEqual(franchise.retainedPlayers.map(player => player.id).sort())
+      expect(team.purse).toBe(franchise.purse)
+      expect(team.players.every(player => !listedIds.has(player.id))).toBe(true)
+    }
+  })
+
+  it('loads all 466 unique players into scratch mode with ten empty squads', () => {
+    const state = initialState()
+    expect(state.mode).toBe('scratch')
+    expect(state.players).toHaveLength(466)
+    expect(new Set(state.players.map(player => player.id)).size).toBe(466)
+    expect(state.teams).toHaveLength(10)
+    expect(state.teams.every(team => team.players.length === 0)).toBe(true)
+    expect(state.teams.every(team => team.purse >= MINIMUM_SCRATCH_PURSE)).toBe(true)
+  })
+
+  it('prices every retained player at or above 0.75 Cr and keeps retention salary separate', () => {
+    const scratchRetained = getModePlayers('scratch', DEFAULT_RETAINED_PRICE_SETTINGS)
+      .filter(player => player.basePriceSource === 'custom-retained-start')
+    expect(scratchRetained).toHaveLength(184)
+    expect(scratchRetained.every(player => player.basePrice >= RETAINED_PRICE_FLOOR)).toBe(true)
+    expect(scratchRetained.every(player => player.officialRetentionSalary !== undefined && player.estimatedBasePrice !== undefined && player.estimatedMarketValue !== undefined && Boolean(player.valuationReason))).toBe(true)
+    expect(scratchRetained.every(player => player.officialRetentionSalary !== player.basePrice || player.estimatedBasePrice === player.basePrice)).toBe(true)
+    const ayush = scratchRetained.find(player => player.name === 'Ayush Mhatre')!
+    expect(ayush.basePrice).toBe(1.5)
+    expect(ayush.estimatedBasePrice).toBe(1.5)
+    expect(ayush.officialRetentionSalary).toBe(0.3)
+    expect(ayush.valuationReason).toMatch(/U19 leadership/i)
+  })
+
+  it('allows retained players in scratch mode and marks their configured starts as non-official', () => {
+    const state = initialState()
+    const retained = state.players.find(player => player.basePriceSource === 'custom-retained-start')!
+    expect(retained).toBeDefined()
+    expect(retained.basePrice).toBeGreaterThanOrEqual(DEFAULT_RETAINED_PRICE_SETTINGS.defaultPrice)
+    const live = { ...state, phase:'live' as const, players:[retained], lotIndex:0, seconds:1 }
+    const bid = reducer(live, { type:'BID', teamId:'csk' })
+    expect(bid.leaderId).toBe('csk')
+    const sold = reducer({ ...bid, seconds:1 }, { type:'TICK' })
+    expect(sold.results[0]?.player.id).toBe(retained.id)
+    expect(sold.results[0]?.soldTo).toBe('csk')
+    expect(sold.results[0]?.player.basePriceSource).toBe('custom-retained-start')
+  })
+
+  it('preserves all official auction base prices while applying manual prices only to retained players', () => {
+    const state = initialState()
+    const retainedRecord = IPL_2027.retainedPlayers[0]!
+    const settings = { ...state.retainedPriceSettings, mode:'manual' as const, prices:{ [retainedRecord.id]:1.35 } }
+    const configured = reducer(state, { type:'CONFIGURE_RETAINED_PRICES', settings })
+    const listed = configured.players.filter(player => player.basePriceSource === 'official-auction-list')
+    expect(listed).toHaveLength(282)
+    const officialPrices = new Map(IPL_2027_AUCTION_PLAYERS.map(player => [player.id, player.basePrice]))
+    expect(listed.every(player => officialPrices.get(player.id) === player.basePrice)).toBe(true)
+    const retained = configured.players.find(player => player.id === retainedRecord.id)!
+    expect(retained.basePrice).toBe(1.35)
+    expect(retained.basePriceSource).toBe('custom-retained-start')
+    const belowFloor = reducer(state, { type:'CONFIGURE_RETAINED_PRICES', settings:{...settings,prices:{[retainedRecord.id]:0.2}} })
+    expect(belowFloor.players.find(player=>player.id===retainedRecord.id)?.basePrice).toBe(RETAINED_PRICE_FLOOR)
+  })
+
+  it('switches modes and resets without carrying squads or the wrong pool across modes', () => {
+    let state = initialState()
+    state = reducer(state, { type:'SELECT_TEAM', teamId:'mi' })
+    state = reducer(state, { type:'START' })
+    expect(state.phase).toBe('live')
+    state = reducer(state, { type:'SET_MODE', mode:'mini-2027' })
+    expect(state.phase).toBe('lobby')
+    expect(state.teams.find(team => team.isUser)?.id).toBe('mi')
+    state = reducer(state, { type:'SET_MODE', mode:'scratch' })
+    expect(state.phase).toBe('lobby')
+    expect(state.players).toHaveLength(466)
+    expect(state.teams.every(team => team.players.length === 0)).toBe(true)
+    state = reducer(state, { type:'SELECT_TEAM', teamId:'rr' })
+    state = reducer(state, { type:'RESET' })
+    expect(state.mode).toBe('scratch')
+    expect(state.teams.find(team => team.isUser)?.id).toBe('rr')
+    expect(state.players).toHaveLength(466)
+    state = reducer(state, { type:'SET_MODE', mode:'mini-2027' })
+    expect(state.players).toHaveLength(282)
+    expect(state.teams.reduce((sum, team) => sum + team.players.length, 0)).toBe(184)
   })
 })
 

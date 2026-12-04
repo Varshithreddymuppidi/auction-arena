@@ -1,6 +1,6 @@
-import { DEFAULT_PURSE_SETTINGS, RULES, createTeams } from '../data/teams'
-import { players as playerPool } from '../data/players'
-import type { Action, AuctionState, Player, PurseSettings, Team } from './types'
+import { DEFAULT_PURSE_SETTINGS, RULES } from '../data/teams'
+import { DEFAULT_RETAINED_PRICE_SETTINGS, MINIMUM_SCRATCH_PURSE, RETAINED_PRICE_FLOOR, createModeTeams, getModePlayers } from '../data/ipl2027'
+import type { Action, AuctionMode, AuctionState, Player, PurseSettings, RetainedPriceSettings, Team } from './types'
 
 const DEFAULT_SEED = 0x1a2b3c4d
 const roundMoney = (amount: number) => Math.round((amount + Number.EPSILON) * 100) / 100
@@ -37,20 +37,23 @@ function shuffle<T>(items: T[], seed: number): { items: T[]; seed: number } {
   return { items: shuffled, seed: nextSeed }
 }
 
-function orderPool(seed: number): { items: Player[]; seed: number } {
+function orderPool(playerPool:Player[], seed: number): { items: Player[]; seed: number } {
   let nextSeed = seed
-  const marquee = shuffle(playerPool.filter(player => player.rating >= 93), nextSeed)
+  const marquee = shuffle(playerPool.filter(player => (player.rating ?? 0) >= 93), nextSeed)
   nextSeed = marquee.seed
   const ordered = [...marquee.items]
   const categories: Player['category'][] = ['Capped Indian', 'Capped Overseas', 'Uncapped Indian', 'Uncapped Overseas']
   const roles: Player['role'][] = ['Batter', 'WK-Batter', 'All-rounder', 'Bowler']
   for (const category of categories) {
     for (const role of roles) {
-      const group = shuffle(playerPool.filter(player => player.rating < 93 && player.category === category && player.role === role), nextSeed)
+      const group = shuffle(playerPool.filter(player => (player.rating ?? 0) < 93 && player.category === category && player.role === role), nextSeed)
       nextSeed = group.seed
       ordered.push(...group.items)
     }
   }
+  const retained = shuffle(playerPool.filter(player => player.category === 'Retained squad'), nextSeed)
+  nextSeed = retained.seed
+  ordered.push(...retained.items)
   return { items:ordered, seed:nextSeed }
 }
 
@@ -58,11 +61,13 @@ const lotSeconds = (s: AuctionState) => s.secondChanceStarted ? Math.ceil(RULES.
 const bidSeconds = (s: AuctionState) => s.secondChanceStarted ? Math.ceil(RULES.bidSeconds / 2) : RULES.bidSeconds
 
 export function fairValue(player: Player): number {
-  const ratingCurve = Math.max(0, (player.rating - 80) / 16)
+  const ratingCurve = Math.max(0, ((player.rating ?? 80) - 80) / 16)
   const ratingValue = 0.5 + (ratingCurve ** 2.2) * 22
-  const overseas = player.category.endsWith('Overseas')
-  return roundMoney(Math.max(player.basePrice, ratingValue * (player.role === 'WK-Batter' ? 1.1 : 1) * (overseas ? 0.9 : 1), RULES.minPrice))
+  const overseas = isOverseasPlayer(player)
+  return roundMoney(Math.max(player.basePrice, player.estimatedMarketValue ?? 0, ratingValue * (player.role === 'WK-Batter' ? 1.1 : 1) * (overseas ? 0.9 : 1), RULES.minPrice))
 }
+
+export const isOverseasPlayer = (player:Player) => player.overseas ?? player.category.endsWith('Overseas')
 
 export function nextBidAmount(currentBid: number, basePrice: number): number {
   if (currentBid <= 0) return roundMoney(Math.max(RULES.minPrice, basePrice))
@@ -76,7 +81,7 @@ function bidReserve(team: Team): number {
 
 function eligible(team: Team, player: Player, amount: number): boolean {
   return team.players.length < team.maxSquad
-    && (!player.category.endsWith('Overseas') || team.players.filter(p => p.category.endsWith('Overseas')).length < team.maxOverseas)
+    && (!isOverseasPlayer(player) || team.players.filter(isOverseasPlayer).length < team.maxOverseas)
     && team.remaining - amount + 0.000001 >= bidReserve(team)
 }
 
@@ -107,13 +112,21 @@ function prepareAI(s: AuctionState): AuctionState {
   return { ...s, ai, seed }
 }
 
-export const initialState = (seed = DEFAULT_SEED, purseSettings: PurseSettings = DEFAULT_PURSE_SETTINGS, userTeamId = 'csk'): AuctionState => {
-  const ordered = orderPool(seed)
+export const initialState = (
+  seed = DEFAULT_SEED,
+  purseSettings: PurseSettings = DEFAULT_PURSE_SETTINGS,
+  userTeamId = 'csk',
+  mode:AuctionMode = 'scratch',
+  retainedPriceSettings:RetainedPriceSettings = DEFAULT_RETAINED_PRICE_SETTINGS,
+): AuctionState => {
+  const ordered = orderPool(getModePlayers(mode, retainedPriceSettings), seed)
   return {
-    teams:createTeams(userTeamId, purseSettings), players:ordered.items, phase:'lobby', lotIndex:0,
+    teams:createModeTeams(mode, userTeamId, purseSettings), players:ordered.items, phase:'lobby', lotIndex:0,
     currentBid:0, leaderId:null, seconds:RULES.openSeconds, maxSeconds:RULES.openSeconds, bidHistory:[], results:[], userPassed:false,
     announcement:null, hammer:0, ai:{}, seed:ordered.seed, unsoldPlayers:[], secondChanceStarted:false,
     purseSettings:{ ...purseSettings, teamPurses:{ ...purseSettings.teamPurses } },
+    retainedPriceSettings:{ ...retainedPriceSettings, prices:{ ...retainedPriceSettings.prices } },
+    mode,
   }
 }
 
@@ -156,9 +169,11 @@ export function reducer(s: AuctionState, action: Action): AuctionState {
       return s.phase === 'lobby' && s.teams.some(team => team.id === action.teamId)
         ? { ...s, teams:s.teams.map(team => ({ ...team, isUser:team.id === action.teamId })) }
         : s
+    case 'SET_MODE':
+      return initialState(DEFAULT_SEED, s.purseSettings, userTeam(s).id, action.mode, s.retainedPriceSettings)
     case 'CONFIGURE_PURSE': {
-      if (s.phase !== 'lobby') return s
-      const floor = roundMoney(RULES.minSquad * RULES.minPrice)
+      if (s.phase !== 'lobby' || s.mode !== 'scratch') return s
+      const floor = MINIMUM_SCRATCH_PURSE
       const clampPurse = (amount: number) => Number.isFinite(amount) ? roundMoney(Math.max(floor, Math.min(500, amount))) : RULES.purse
       const enteringIndividual = s.purseSettings.mode === 'common' && action.settings.mode === 'individual'
       const hasIndividualEdits = s.teams.some(team => action.settings.teamPurses[team.id] !== s.purseSettings.teamPurses[team.id])
@@ -173,10 +188,20 @@ export function reducer(s: AuctionState, action: Action): AuctionState {
       })
       return { ...s, purseSettings:settings, teams }
     }
+    case 'CONFIGURE_RETAINED_PRICES': {
+      if (s.phase !== 'lobby' || s.mode !== 'scratch') return s
+      const clampPrice = (price:number) => Number.isFinite(price) ? roundMoney(Math.max(RETAINED_PRICE_FLOOR, Math.min(500, price))) : DEFAULT_RETAINED_PRICE_SETTINGS.defaultPrice
+      const settings:RetainedPriceSettings = {
+        mode:action.settings.mode === 'manual' ? 'manual' : 'default',
+        defaultPrice:clampPrice(action.settings.defaultPrice),
+        prices:Object.fromEntries(Object.entries(action.settings.prices).map(([id, price]) => [id, clampPrice(price)])),
+      }
+      return { ...s, retainedPriceSettings:settings, players:orderPool(getModePlayers('scratch', settings), s.seed).items, lotIndex:0, currentBid:0, leaderId:null, ai:{} }
+    }
     case 'START':
       return s.phase === 'lobby' ? prepareAI({ ...s, phase:'live', seconds:lotSeconds(s), maxSeconds:lotSeconds(s), announcement:{ text:'The auction is live. Let the bidding begin.', type:'info' } }) : s
     case 'TOGGLE_PAUSE': return s.phase === 'live' ? { ...s, phase:'paused' } : s.phase === 'paused' ? { ...s, phase:'live' } : s
-    case 'RESET': return initialState(DEFAULT_SEED, s.purseSettings, userTeam(s).id)
+    case 'RESET': return initialState(DEFAULT_SEED, s.purseSettings, userTeam(s).id, s.mode, s.retainedPriceSettings)
     case 'NEXT_LOT': {
       if (s.phase !== 'result') return s
       if (s.teams.every(team => team.players.length >= team.maxSquad)) return { ...s, phase:'complete', announcement:null }
@@ -240,12 +265,12 @@ export function getEligibleAITeamIds(s: AuctionState): string[] {
 export function getAuctionAnalytics(s: AuctionState) {
   const teamReports = s.teams.map(team => {
     const spend = roundMoney(team.purse - team.remaining)
-    const ratingTotal = team.players.reduce((sum, player) => sum + player.rating, 0)
+    const ratingTotal = team.players.reduce((sum, player) => sum + (player.rating ?? 0), 0)
     return {
       team,
       spend,
       averageRating:team.players.length ? Math.round(ratingTotal / team.players.length * 10) / 10 : 0,
-      overseasCount:team.players.filter(player => player.category.endsWith('Overseas')).length,
+    overseasCount:team.players.filter(isOverseasPlayer).length,
       squadComplete:team.players.length >= team.minSquad,
     }
   }).sort((a, b) => b.averageRating - a.averageRating || b.team.players.length - a.team.players.length || a.team.short.localeCompare(b.team.short))

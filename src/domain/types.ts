@@ -1,8 +1,10 @@
-export type PlayerRole = 'Batter' | 'Bowler' | 'All-rounder' | 'WK-Batter'
+export type PlayerRole = 'Batter' | 'Bowler' | 'All-rounder' | 'WK-Batter' | 'Unknown'
 export type TeamStyle = 'aggressive' | 'balanced' | 'value'
 export type PurseMode = 'common' | 'individual'
 export type PurseSettings = { mode: PurseMode; commonPurse: number; teamPurses: Record<string, number> }
-export type PlayerCategory = 'Capped Indian' | 'Uncapped Indian' | 'Capped Overseas' | 'Uncapped Overseas'
+export type AuctionMode = 'mini-2027' | 'scratch'
+export type RetainedPriceSettings = { mode:'default' | 'manual'; defaultPrice:number; prices:Record<string, number> }
+export type PlayerCategory = 'Capped Indian' | 'Uncapped Indian' | 'Capped Overseas' | 'Uncapped Overseas' | 'Retained squad'
 export type Player = {
   id: string
   espnId?: string
@@ -14,13 +16,23 @@ export type Player = {
   batting: string
   bowling: string
   basePrice: number
-  rating: number
-  matches: number
-  runs: number
-  wickets: number
+  rating?: number
+  matches?: number
+  runs?: number
+  wickets?: number
   accent: string
   initials: string
   purchasePrice?: number
+  basePriceSource?: 'official-auction-list' | 'custom-retained-start' | 'retained-contract' | 'demo'
+  overseas?: boolean
+  photoKey?: string
+  officialRetentionSalary?: number
+  estimatedBasePrice?: number
+  estimatedMarketValue?: number
+  valuationReason?: string
+  franchiseTenureSeasons?: number | null
+  franchiseTenureStartYear?: number | null
+  franchiseTenureEndYear?: number | null
 }
 export type BidEntry = { teamId: string; amount: number; at: number }
 export type Team = {
@@ -60,10 +72,14 @@ export type AuctionState = {
   unsoldPlayers: Player[]
   secondChanceStarted: boolean
   purseSettings: PurseSettings
+  retainedPriceSettings: RetainedPriceSettings
+  mode: AuctionMode
 }
 export type Action =
   | { type: 'SELECT_TEAM'; teamId: string }
+  | { type: 'SET_MODE'; mode: AuctionMode }
   | { type: 'CONFIGURE_PURSE'; settings: PurseSettings }
+  | { type: 'CONFIGURE_RETAINED_PRICES'; settings: RetainedPriceSettings }
   | { type: 'START' }
   | { type: 'TOGGLE_PAUSE' }
   | { type: 'RESET' }
