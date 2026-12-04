@@ -1,11 +1,15 @@
-import { useMemo, useState } from 'react'
-import { Activity, ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, Clock3, Crown, Gavel, Pause, Play, RotateCcw, Share2, Shield, Sparkles, Trophy, Users, Wallet, Zap } from 'lucide-react'
-import { canUserBid, getCallout, getCurrentPlayer, getTeam, getUserTeam, nextBidAmount, soldCount } from './domain/auction'
+import { useEffect, useMemo, useState } from 'react'
+import { Activity, ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Check, ChevronDown, Clock3, Crown, Gavel, Pause, Play, RotateCcw, Share2, Shield, Sparkles, Trophy, Users, Wallet, Zap } from 'lucide-react'
+import { canUserBid, getAuctionAnalytics, getCallout, getCurrentPlayer, getTeam, getUserTeam, nextBidAmount, soldCount } from './domain/auction'
 import { RULES } from './data/teams'
+import { players as allPlayers } from './data/players'
+import photoManifest from './data/photos.json'
 import { useAuction } from './hooks/useAuction'
-import type { Player, Team } from './domain/types'
+import type { Action, Player, PurseSettings, Team } from './domain/types'
 
-type Screen = 'title' | 'rules' | 'auction'
+type Screen = 'title' | 'rules' | 'auction' | 'credits'
+type PhotoAttribution = { file:string; author:string; licence:string; licenceUrl:string; sourceUrl:string }
+const playerPhotos=photoManifest as Record<string,PhotoAttribution|null>
 const money = (n:number) => `₹${n.toFixed(n % 1 ? 2 : 0)} Cr`
 const roleShort = (role:string) => ({ Batter:'BAT', Bowler:'BOWL', 'All-rounder':'AR', 'WK-Batter':'WK' }[role] ?? role)
 const categoryClass = (category:string) => category.toLowerCase().replace(/ /g, '-')
@@ -22,12 +26,15 @@ function PlayerFlag({player}:{player:Player}) {
     : <span className={`fi fi-${player.countryCode} player-flag`} role="img" aria-label={`${player.country} flag`}/>
 }
 
-function PlayerPortrait({player,large=false}:{player:Player;large?:boolean}) {
-  return <div className={`portrait ${large?'portrait-large':''}`} style={{'--accent':player.accent} as React.CSSProperties}>
-    <div className="portrait-glow"/><div className="portrait-orbit orbit-one"/><div className="portrait-orbit orbit-two"/>
-    <div className="portrait-silhouette"><span>{player.initials}</span></div>
-    <span className="portrait-tag">PLAYER DOSSIER</span>
-    <span className="portrait-rating"><Sparkles size={12}/>{player.rating}<small> OVR</small></span>
+function PlayerPhoto({player,large=false,teamColor}:{player:Player;large?:boolean;teamColor:string}) {
+  const photo=playerPhotos[player.id]
+  const [loaded,setLoaded]=useState(false)
+  const [failed,setFailed]=useState(!photo)
+  useEffect(()=>{setLoaded(false);setFailed(!photo)},[player.id,photo?.file])
+  return <div className={`player-photo ${large?'player-photo-large':''} ${loaded?'photo-loaded':''}`} style={{'--photo-team':teamColor,'--photo-category':`var(--${categoryClass(player.category)}-colour)`} as React.CSSProperties}>
+    <div className="photo-fallback"><strong>{player.initials}</strong><span className="photo-fallback-country"><PlayerFlag player={player}/>{player.country}</span><small>PLAYER PORTRAIT</small></div>
+    {photo&&!failed&&<img src={photo.file} alt={`Portrait of ${player.name}`} loading="eager" onLoad={()=>setLoaded(true)} onError={()=>{setFailed(true);setLoaded(false)}}/>}
+    {photo&&loaded&&<span className="photo-credit" title={`Photo: ${photo.author}, ${photo.licence}`}>Photo: {photo.author}, {photo.licence}</span>}
   </div>
 }
 
@@ -51,11 +58,63 @@ function SquadPanel({team}:{team:Team}) {
   </section>
 }
 
+function PurseInput({id,label,value,onCommit}:{id:string;label:string;value:number;onCommit:(value:number)=>void}) {
+  const [draft,setDraft]=useState(String(value))
+  useEffect(()=>setDraft(String(value)),[value])
+  return <label className="purse-input" htmlFor={id}><span>{label}</span><div><b>₹</b><input id={id} type="number" min={3.6} max={500} step={0.1} value={draft} onChange={event=>setDraft(event.target.value)} onBlur={()=>{const amount=Number(draft);if(Number.isFinite(amount)&&amount>=3.6&&amount<=500)onCommit(Math.round(amount*100)/100);else setDraft(String(value))}}/><small>Cr</small></div></label>
+}
+
+function PurseSettingsPanel({settings,teams,dispatch}:{settings:PurseSettings;teams:Team[];dispatch:(action:Action)=>void}) {
+  const commit=(next:PurseSettings)=>dispatch({type:'CONFIGURE_PURSE',settings:next})
+  return <section className="purse-settings-card">
+    <div className="purse-settings-heading"><span className="eyebrow">FRANCHISE FINANCE</span><h3>Set the purse</h3><p>Every bid and AI decision uses these limits.</p></div>
+    <div className="purse-mode" role="group" aria-label="Purse configuration mode">
+      <button type="button" className={settings.mode==='common'?'active':''} aria-pressed={settings.mode==='common'} onClick={()=>commit({...settings,mode:'common'})}>COMMON PURSE</button>
+      <button type="button" className={settings.mode==='individual'?'active':''} aria-pressed={settings.mode==='individual'} onClick={()=>commit({...settings,mode:'individual'})}>INDIVIDUAL PURSES</button>
+    </div>
+    {settings.mode==='common'
+      ? <PurseInput id="common-purse" label="Each franchise" value={settings.commonPurse} onCommit={value=>commit({...settings,commonPurse:value})}/>
+      : <div className="individual-purses">{teams.map(team=><PurseInput key={team.id} id={`purse-${team.id}`} label={`${team.short} · ${team.city}`} value={settings.teamPurses[team.id]??settings.commonPurse} onCommit={value=>commit({...settings,teamPurses:{...settings.teamPurses,[team.id]:value}})}/>)}</div>}
+    <div className="purse-config-note">Purse values range from ₹3.60 Cr to ₹500 Cr. Changes apply before the auction starts.</div>
+  </section>
+}
+
+function ResultAnimation({player,team,sold}:{player:Player;team:Team|null;sold:boolean}) {
+  if(!sold||!team) return <div className="unsold-dissolve" aria-hidden="true"><span>LOT RELEASED</span></div>
+  return <div className="sold-ceremony" aria-hidden="true">
+    <div className="hammer-strike"><Gavel size={55} strokeWidth={1.7}/><i/></div>
+    <div className="sold-gold-banner"><span>THE HAMMER FALLS</span><b>SOLD</b><small>{team.short} · SQUAD SIGNING</small></div>
+    <div className="sold-portrait-flight"><PlayerPhoto player={player} teamColor={team.primaryColor}/></div>
+    <div className="squad-bag-target" style={{'--bag-team':team.primaryColor} as React.CSSProperties}><TeamLogo team={team} size="small"/><span>SQUAD BAG</span></div>
+  </div>
+}
+
+function AuctionFinalReport({state,onReplay}:{state:ReturnType<typeof useAuction>['state'];onReplay:()=>void}) {
+  const analytics=getAuctionAnalytics(state)
+  const leader=analytics.teams.find(report=>report.team.players.length>0)
+  return <section className="final-report">
+    <div className="final-report-heading"><div><span className="eyebrow"><BarChart3 size={13}/> THE AUCTION BOOK IS CLOSED</span><h2>THE SQUADS ARE <em>SET.</em></h2><p>{analytics.incompleteSquads?`${analytics.incompleteSquads} franchises finished below the ${RULES.minSquad}-player minimum because the current pool contains only ${state.players.length} players.`:'Every franchise met the minimum squad size.'}</p></div><button className="primary-button" onClick={onReplay}><RotateCcw size={15}/> NEW AUCTION</button></div>
+    <div className="analytics-tiles"><article><span>LOTS SOLD</span><b>{analytics.soldCount}<small> / {state.results.length}</small></b></article><article><span>LEAGUE SPEND</span><b>{money(analytics.totalSpend)}</b></article><article><span>TOP SALE</span><b>{analytics.highestSale?money(analytics.highestSale.price):'—'}</b><small>{analytics.highestSale?.player.name??'No players sold'}</small></article><article><span>TOP RATED SQUAD</span><b>{leader?.team.short??'—'}</b><small>{leader?`${leader.averageRating} avg rating · ${leader.team.players.length} players`:''}</small></article></div>
+    <div className="final-team-grid">{analytics.teams.map((report,index)=><article key={report.team.id} className="final-team-card" style={{'--team':report.team.primaryColor,'--team-secondary':report.team.secondaryColor} as React.CSSProperties}><header><span className="final-rank">{String(index+1).padStart(2,'0')}</span><TeamLogo team={report.team} size="small"/><div><b>{report.team.name}</b><small>{report.squadComplete?'MINIMUM MET':`SHORT ${report.team.minSquad-report.team.players.length} PLAYER${report.team.minSquad-report.team.players.length===1?'':'S'}`}</small></div><strong>{report.averageRating}<small> AVG</small></strong></header><div className="final-team-stats"><span>{report.team.players.length}/{report.team.maxSquad} players</span><span>{report.overseasCount}/{report.team.maxOverseas} overseas</span><span>{money(report.spend)} spent</span><span>{money(report.team.remaining)} left</span></div><div className="final-roster">{report.team.players.length?report.team.players.map(player=><div key={player.id}><span>{player.initials}</span><b>{player.name}</b><small>{money(player.purchasePrice??0)}</small></div>):<p>No players acquired.</p>}</div></article>)}</div>
+  </section>
+}
+
+function CreditsPage({onBack}:{onBack:()=>void}) {
+  const listed=allPlayers.flatMap(player=>playerPhotos[player.id]?[{player,photo:playerPhotos[player.id]!}]:[])
+  return <main className="entry-screen credits-screen">
+    <header className="rules-top"><button className="back-button" onClick={onBack}><ArrowLeft size={17}/> BACK</button><span className="entry-brand-mini"><Gavel size={17}/> AUCTION ARENA</span><span className="step-label">PHOTO <i/> CREDITS</span></header>
+    <div className="rules-heading"><span className="entry-kicker">OPEN LICENSE ATTRIBUTION</span><h1>PHOTO<br/><em>CREDITS.</em></h1><p>{listed.length} portraits are included. Each photo is credited to its Commons author and license.</p></div>
+    {listed.length?<div className="credits-grid">{listed.map(({player,photo})=><article className="credit-card" key={player.id}><img src={photo.file} alt={`Portrait of ${player.name}`}/><div className="credit-copy"><span className={`category-chip ${categoryClass(player.category)}`}>{player.category}</span><h2>{player.name}</h2><p>Photo: {photo.author}</p><a href={photo.licenceUrl} target="_blank" rel="noreferrer">{photo.licence}</a><a href={photo.sourceUrl} target="_blank" rel="noreferrer">View source on Wikimedia Commons ↗</a></div></article>)}</div>:<div className="credits-empty">No portraits are currently included.</div>}
+    <footer className="entry-footer"><span>{listed.length} PHOTOS CREDITED</span><span>UNAVAILABLE OR UNAPPROVED IMAGES ARE NOT USED</span></footer>
+  </main>
+}
+
 function App() {
   const {state,dispatch}=useAuction()
   const [screen,setScreen]=useState<Screen>('title')
   const [selectedTeamId,setSelectedTeamId]=useState('')
   const [copied,setCopied]=useState(false)
+  const [creditsReturn,setCreditsReturn]=useState<Screen>('title')
   const user=getUserTeam(state)
   const player=state.phase==='result'?state.results[state.results.length-1]?.player??null:getCurrentPlayer(state)
   const leader=getTeam(state,state.leaderId)
@@ -69,6 +128,7 @@ function App() {
   const lastResult=state.phase==='result'?state.results[state.results.length-1]:undefined
   const resultTeam=lastResult?.soldTo?getTeam(state,lastResult.soldTo):null
   const selectedTeam=state.teams.find(team=>team.id===selectedTeamId)
+  const openCredits=(from:Screen)=>{setCreditsReturn(from);setScreen('credits')}
   const resetAuction=()=>{
     dispatch({type:'RESET'})
     if(selectedTeamId) dispatch({type:'SELECT_TEAM',teamId:selectedTeamId})
@@ -84,6 +144,16 @@ function App() {
     }
   }
 
+  useEffect(()=>{
+    const upcoming=nextPlayer?playerPhotos[nextPlayer.id]:null
+    if(screen!=='auction'||state.phase!=='live'||!upcoming?.file) return
+    const preload=new Image()
+    preload.src=upcoming.file
+    return ()=>{preload.onload=null;preload.onerror=null}
+  },[screen,state.phase,nextPlayer?.id])
+
+  if(screen==='credits') return <CreditsPage onBack={()=>setScreen(creditsReturn)}/>
+
   if(screen==='title') return <main className="entry-screen title-screen">
     <div className="entry-orb orb-one"/><div className="entry-orb orb-two"/>
     <header className="entry-brand"><span className="brand-emblem"><Gavel size={20}/></span><span>IPL · DRAFT SERIES</span></header>
@@ -91,7 +161,7 @@ function App() {
       <section className="title-copy"><span className="entry-kicker">THE BIGGEST NIGHT IN CRICKET</span><h1>AUCTION<br/><em>ARENA</em></h1><p>Build your franchise. Back your instincts.<br/>Bring home the trophy.</p><button className="entry-button" onClick={()=>setScreen('rules')}>START <ArrowRight size={19}/></button><div className="title-footnote"><span>10 FRANCHISES</span><i/><span>ONE WINNING SQUAD</span></div></section>
       <section className="title-poster" aria-label="Auction Arena season poster"><div className="poster-ring ring-a"/><div className="poster-ring ring-b"/><div className="poster-glow"/><div className="poster-ticket">THE DRAFT IS ON</div><Trophy className="poster-trophy" strokeWidth={1.2}/><strong>EVERY BID<br/>CHANGES<br/><span>THE GAME.</span></strong><div className="poster-base">IPL · AUCTION NIGHT</div><div className="poster-stamp">60<br/><small>CR</small></div></section>
     </div>
-    <footer className="entry-footer"><span>AUCTION ARENA</span><span>SCOUT SMART. BID BOLD.</span></footer>
+    <footer className="entry-footer"><span>AUCTION ARENA</span><span>SCOUT SMART. BID BOLD.</span><button className="credits-link" onClick={()=>openCredits('title')}>PHOTO CREDITS</button></footer>
   </main>
 
   if(screen==='rules') return <main className="entry-screen rules-screen">
@@ -100,7 +170,7 @@ function App() {
     <div className="rules-layout">
       <section className="rules-content">
         <div className="rule-stats">
-          <article className="rule-stat purse-stat"><span>TEAM PURSE</span><b>{money(RULES.purse)}</b><small>Hard cap · no borrowing</small></article>
+          <article className="rule-stat purse-stat"><span>TEAM PURSE</span><b>{state.purseSettings.mode==='common'?money(state.purseSettings.commonPurse):'INDIVIDUAL'}</b><small>{state.purseSettings.mode==='common'?'Shared hard cap · no borrowing':'Set for each franchise'}</small></article>
           <article className="rule-stat"><span>SQUAD SIZE</span><b>{RULES.minSquad}–{RULES.maxSquad}</b><small>Minimum to maximum</small></article>
           <article className="rule-stat"><span>OVERSEAS LIMIT</span><b>{RULES.maxOverseas}</b><small>Players per franchise</small></article>
         </div>
@@ -113,10 +183,12 @@ function App() {
       <aside className="team-picker">
         <div className="picker-heading"><span className="eyebrow">CHOOSE YOUR FRANCHISE</span><h2>Who are you backing?</h2><p>The remaining nine teams are AI-controlled.</p></div>
         <div className="team-picker-grid">{state.teams.map(team=><button key={team.id} className={`team-select-card ${selectedTeamId===team.id?'selected':''}`} onClick={()=>{setSelectedTeamId(team.id);dispatch({type:'SELECT_TEAM',teamId:team.id})}} style={{'--team':team.primaryColor,'--team-secondary':team.secondaryColor} as React.CSSProperties} aria-pressed={selectedTeamId===team.id}><TeamLogo team={team} size="small"/><span><b>{team.short}</b><small>{team.city}</small></span>{selectedTeamId===team.id&&<Check size={16}/>}</button>)}</div>
+        <PurseSettingsPanel settings={state.purseSettings} teams={state.teams} dispatch={dispatch}/>
+        <div className="pool-capacity-note"><b>PLAYER POOL CAPACITY</b><span>{allPlayers.length} players are loaded. A full 10-team auction needs at least {RULES.minSquad*state.teams.length} players to satisfy the {RULES.minSquad}-player minimum for every franchise.</span></div>
         <button className="enter-room-button" disabled={!selectedTeam} onClick={()=>{dispatch({type:'START'});setScreen('auction')}}>ENTER THE AUCTION ROOM <ArrowRight size={18}/></button>
       </aside>
     </div>
-    <footer className="entry-footer"><span>AUCTION ARENA</span><span>RULES OF THE ROOM · SEASON 2025</span></footer>
+    <footer className="entry-footer"><span>AUCTION ARENA</span><span>RULES OF THE ROOM · SEASON 2025</span><button className="credits-link" onClick={()=>openCredits('rules')}>PHOTO CREDITS</button></footer>
   </main>
 
   return <div className="app-shell" style={{'--team-accent':user.primaryColor,'--team-secondary':user.secondaryColor} as React.CSSProperties}>
@@ -133,15 +205,15 @@ function App() {
 
       <div className="content-grid">
         <div className="left-column">
-          <section className={`auction-stage ${state.phase==='live'?'stage-live':''}`}>
+          <section className={`auction-stage ${state.phase==='live'?'stage-live':''} ${state.phase==='result'&&lastResult&&!lastResult.soldTo?'result-unsold-state':''}`}>
             <div className="stage-lights"/><div className="stage-topline"><span className="stage-label"><span className="live-dot"/>{state.phase==='lobby'?'UP NEXT · AUCTION READY':state.phase==='complete'?'AUCTION COMPLETE':state.phase==='result'?'HAMMER FALLEN':'NOW ON THE BLOCK'}</span><span className="lot-number">LOT <b>{String(Math.min(state.phase==='result'?state.lotIndex:state.lotIndex+1,state.players.length)).padStart(2,'0')}</b></span></div>
             {player?<div className="player-showcase">
               <div className="player-copy"><span className="player-index">FEATURED LOT <i>— {roleShort(player.role)}</i></span><h2>{player.name.split(' ').map((part,i)=><span key={`${part}-${i}`} className={i===0?'':'name-accent'}>{part} </span>)}</h2><div className="player-country"><PlayerFlag player={player}/><span>{player.country}</span><i/> <span>{player.role}</span></div>
                 <div className="player-tags"><span>{player.batting}</span>{player.bowling!=='—'&&<span>{player.bowling}</span>}</div><span className={`category-chip player-category ${categoryClass(player.category)}`}>{player.category}</span>
                 <div className="stats-row"><div><b>{player.matches}</b><span>MATCHES</span></div><div><b>{player.runs.toLocaleString()}</b><span>RUNS</span></div><div><b>{player.wickets||'—'}</b><span>WICKETS</span></div><div><b>{player.rating}</b><span>RATING</span></div></div>
-              </div><div className="portrait-wrap"><PlayerPortrait player={player} large/><div className="portrait-base"/></div><div className="base-price"><span>BASE PRICE</span><b>{money(player.basePrice)}</b></div>
-            </div>:<div className="auction-complete"><Crown size={36}/><h2>THE SQUADS ARE SET</h2><p>The auction is complete. Reset to draft again.</p></div>}
-            {state.phase==='result'&&lastResult&&<div key={state.hammer} className={`result-splash ${lastResult.soldTo?'result-sold':'result-unsold'}`} role="status" aria-live="assertive"><span className="result-kicker">LOT {String(state.lotIndex).padStart(2,'0')} · HAMMER FALLEN</span><strong>{lastResult.soldTo?'SOLD':'UNSOLD'}</strong><span className="result-detail">{lastResult.soldTo?`${resultTeam?.short} · ${money(lastResult.price)}`:'No bids received'}</span></div>}
+              </div><div className="portrait-wrap"><PlayerPhoto key={player.id} player={player} large teamColor={user.primaryColor}/></div><div className="base-price"><span>BASE PRICE</span><b>{money(player.basePrice)}</b></div>
+            </div>:<div className="auction-complete"><Crown size={36}/><h2>{state.teams.every(team=>team.players.length>=team.minSquad)?'THE SQUADS ARE SET':'THE AUCTION IS COMPLETE'}</h2><p>Final rosters and auction analytics are ready below.</p></div>}
+            {state.phase==='result'&&lastResult&&<div key={state.hammer} className={`result-splash ${lastResult.soldTo?'result-sold':'result-unsold'}`} role="status" aria-live="assertive"><ResultAnimation player={lastResult.player} team={resultTeam} sold={Boolean(lastResult.soldTo)}/><span className="result-kicker">LOT {String(state.lotIndex).padStart(2,'0')} · HAMMER FALLEN</span><strong>{lastResult.soldTo?'SOLD':'UNSOLD'}</strong><span className="result-detail">{lastResult.soldTo?`${resultTeam?.short} · ${money(lastResult.price)}`:'No bids received'}</span></div>}
             <div className="stage-floor"><span>AUCTION ARENA <i>✦</i> IPL DRAFT SERIES</span><span>ALL BIDS IN INDIAN RUPEES</span></div>
           </section>
 
@@ -154,11 +226,12 @@ function App() {
         </div>
 
         <aside className="right-column"><section className="panel purse-panel"><div className="panel-title"><div><span className="eyebrow">YOUR TEAM · {user.short}</span><h3>Purse overview</h3></div><Wallet size={17}/></div><div className="purse-figure"><div><span>AVAILABLE</span><b>{money(user.remaining)}</b></div><div className="purse-total">OF {money(user.purse)}<small>MAX PURSE</small></div></div><div className="purse-bar"><i style={{width:`${user.remaining/user.purse*100}%`}}/></div><div className="purse-legend"><span><i/> REMAINING</span><span><i/> COMMITTED · {money(user.purse-user.remaining)}</span></div><div className="purse-stats"><span><Users size={14}/>{user.players.length} PLAYERS</span><span><Shield size={14}/>{user.players.filter(p=>p.category.endsWith('Overseas')).length} OVERSEAS</span></div></section><SquadPanel team={user}/>
-          <section className="panel next-panel"><div className="panel-title"><div><span className="eyebrow">COMING UP</span><h3>Next on the block</h3></div><ChevronDown size={15}/></div>{nextPlayer?<div className="next-player"><PlayerPortrait player={nextPlayer}/><div><span>{roleShort(nextPlayer.role)} · {nextPlayer.country}</span><b>{nextPlayer.name}</b><small>BASE PRICE <strong>{money(nextPlayer.basePrice)}</strong></small></div><span className="next-arrow">→</span></div>:<div className="next-empty">Final player in the auction pool</div>}</section>
+          <section className="panel next-panel"><div className="panel-title"><div><span className="eyebrow">COMING UP</span><h3>Next on the block</h3></div><ChevronDown size={15}/></div>{nextPlayer?<div className="next-player"><PlayerPhoto key={nextPlayer.id} player={nextPlayer} teamColor={user.primaryColor}/><div><span>{roleShort(nextPlayer.role)} · {nextPlayer.country}</span><b>{nextPlayer.name}</b><small>BASE PRICE <strong>{money(nextPlayer.basePrice)}</strong></small></div><span className="next-arrow">→</span></div>:<div className="next-empty">Final player in the auction pool</div>}</section>
           <div className="strategy-tip"><span><Sparkles size={15}/></span><p><b>AUCTION INSIGHT</b> Keep a reserve for your final squad slots. A balanced bench wins tournaments.</p></div>
         </aside>
       </div>
-      <footer className="footer"><span>AUCTION ARENA <i>©</i> 2025</span><span>FAIR PLAY · BIG DREAMS</span><span>RULES & FORMAT <ChevronDown size={12}/></span></footer>
+      {state.phase==='complete'&&<AuctionFinalReport state={state} onReplay={()=>{resetAuction();setScreen('rules')}}/>}
+      <footer className="footer"><span>AUCTION ARENA <i>©</i> 2025</span><span>FAIR PLAY · BIG DREAMS</span><button className="footer-credits" onClick={()=>openCredits('auction')}>PHOTO CREDITS <ChevronDown size={12}/></button></footer>
     </main>
   </div>
 }

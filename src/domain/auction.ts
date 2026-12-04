@@ -1,6 +1,6 @@
-import { RULES, createTeams } from '../data/teams'
+import { DEFAULT_PURSE_SETTINGS, RULES, createTeams } from '../data/teams'
 import { players as playerPool } from '../data/players'
-import type { Action, AuctionState, Player, Team } from './types'
+import type { Action, AuctionState, Player, PurseSettings, Team } from './types'
 
 const DEFAULT_SEED = 0x1a2b3c4d
 const roundMoney = (amount: number) => Math.round((amount + Number.EPSILON) * 100) / 100
@@ -71,7 +71,7 @@ export function nextBidAmount(currentBid: number, basePrice: number): number {
 }
 
 function bidReserve(team: Team): number {
-  return Math.max(0, team.minSquad - team.players.length - 1) * RULES.minPrice
+  return roundMoney(Math.max(0, team.minSquad - team.players.length - 1) * RULES.minPrice)
 }
 
 function eligible(team: Team, player: Player, amount: number): boolean {
@@ -107,12 +107,13 @@ function prepareAI(s: AuctionState): AuctionState {
   return { ...s, ai, seed }
 }
 
-export const initialState = (seed = DEFAULT_SEED): AuctionState => {
+export const initialState = (seed = DEFAULT_SEED, purseSettings: PurseSettings = DEFAULT_PURSE_SETTINGS, userTeamId = 'csk'): AuctionState => {
   const ordered = orderPool(seed)
   return {
-    teams:createTeams(), players:ordered.items, phase:'lobby', lotIndex:0,
+    teams:createTeams(userTeamId, purseSettings), players:ordered.items, phase:'lobby', lotIndex:0,
     currentBid:0, leaderId:null, seconds:RULES.openSeconds, maxSeconds:RULES.openSeconds, bidHistory:[], results:[], userPassed:false,
     announcement:null, hammer:0, ai:{}, seed:ordered.seed, unsoldPlayers:[], secondChanceStarted:false,
+    purseSettings:{ ...purseSettings, teamPurses:{ ...purseSettings.teamPurses } },
   }
 }
 
@@ -155,10 +156,27 @@ export function reducer(s: AuctionState, action: Action): AuctionState {
       return s.phase === 'lobby' && s.teams.some(team => team.id === action.teamId)
         ? { ...s, teams:s.teams.map(team => ({ ...team, isUser:team.id === action.teamId })) }
         : s
+    case 'CONFIGURE_PURSE': {
+      if (s.phase !== 'lobby') return s
+      const floor = roundMoney(RULES.minSquad * RULES.minPrice)
+      const clampPurse = (amount: number) => Number.isFinite(amount) ? roundMoney(Math.max(floor, Math.min(500, amount))) : RULES.purse
+      const enteringIndividual = s.purseSettings.mode === 'common' && action.settings.mode === 'individual'
+      const hasIndividualEdits = s.teams.some(team => action.settings.teamPurses[team.id] !== s.purseSettings.teamPurses[team.id])
+      const settings: PurseSettings = {
+        mode:action.settings.mode === 'individual' ? 'individual' : 'common',
+        commonPurse:clampPurse(action.settings.commonPurse),
+        teamPurses:Object.fromEntries(s.teams.map(team => [team.id, clampPurse(enteringIndividual && !hasIndividualEdits ? team.purse : action.settings.teamPurses[team.id] ?? action.settings.commonPurse)])),
+      }
+      const teams = s.teams.map(team => {
+        const purse = settings.mode === 'common' ? settings.commonPurse : settings.teamPurses[team.id]
+        return { ...team, purse, remaining:purse }
+      })
+      return { ...s, purseSettings:settings, teams }
+    }
     case 'START':
       return s.phase === 'lobby' ? prepareAI({ ...s, phase:'live', seconds:lotSeconds(s), maxSeconds:lotSeconds(s), announcement:{ text:'The auction is live. Let the bidding begin.', type:'info' } }) : s
     case 'TOGGLE_PAUSE': return s.phase === 'live' ? { ...s, phase:'paused' } : s.phase === 'paused' ? { ...s, phase:'live' } : s
-    case 'RESET': return initialState()
+    case 'RESET': return initialState(DEFAULT_SEED, s.purseSettings, userTeam(s).id)
     case 'NEXT_LOT': {
       if (s.phase !== 'result') return s
       if (s.teams.every(team => team.players.length >= team.maxSquad)) return { ...s, phase:'complete', announcement:null }
@@ -217,6 +235,29 @@ export function getEligibleAITeamIds(s: AuctionState): string[] {
   const amount = nextBidAmount(s.currentBid, player.basePrice)
   return s.teams.filter(team => !team.isUser && team.id !== s.leaderId
     && eligible(team, player, amount) && amount <= (s.ai[team.id] ?? 0)).map(team => team.id)
+}
+
+export function getAuctionAnalytics(s: AuctionState) {
+  const teamReports = s.teams.map(team => {
+    const spend = roundMoney(team.purse - team.remaining)
+    const ratingTotal = team.players.reduce((sum, player) => sum + player.rating, 0)
+    return {
+      team,
+      spend,
+      averageRating:team.players.length ? Math.round(ratingTotal / team.players.length * 10) / 10 : 0,
+      overseasCount:team.players.filter(player => player.category.endsWith('Overseas')).length,
+      squadComplete:team.players.length >= team.minSquad,
+    }
+  }).sort((a, b) => b.averageRating - a.averageRating || b.team.players.length - a.team.players.length || a.team.short.localeCompare(b.team.short))
+  const highestSale = s.results.reduce<typeof s.results[number] | null>((highest, result) => result.soldTo && (!highest || result.price > highest.price) ? result : highest, null)
+  return {
+    teams:teamReports,
+    totalSpend:roundMoney(teamReports.reduce((sum, report) => sum + report.spend, 0)),
+    highestSale,
+    soldCount:s.results.filter(result => result.soldTo).length,
+    unsoldCount:s.results.filter(result => !result.soldTo).length,
+    incompleteSquads:teamReports.filter(report => !report.squadComplete).length,
+  }
 }
 
 export function pickSeededAITeamId(s: AuctionState): string | null {

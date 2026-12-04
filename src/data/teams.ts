@@ -1,10 +1,10 @@
-import type { Team } from '../domain/types'
+import type { PurseSettings, Team } from '../domain/types'
 
 export const RULES = {
   purse: 60,
-  minSquad: 3,
-  maxSquad: 5,
-  maxOverseas: 2,
+  minSquad: 18,
+  maxSquad: 25,
+  maxOverseas: 8,
   minPrice: 0.2,
   openSeconds: 12,
   bidSeconds: 9,
@@ -25,11 +25,17 @@ const franchises: TeamSeed[] = [
   { id:'lsg', name:'Lucknow Super Giants', short:'LSG', city:'LUCKNOW', primaryColor:'#a72056', secondaryColor:'#00aeef', style:'value' },
 ]
 
-export const createTeams = (userTeamId = 'csk'): Team[] => franchises.map(team => ({
+export const DEFAULT_PURSE_SETTINGS: PurseSettings = {
+  mode:'common',
+  commonPurse:RULES.purse,
+  teamPurses:Object.fromEntries(franchises.map(team => [team.id, RULES.purse])),
+}
+
+export const createTeams = (userTeamId = 'csk', settings: PurseSettings = DEFAULT_PURSE_SETTINGS): Team[] => franchises.map(team => ({
   ...team,
   logoPath:`/logos/${team.short}.svg`,
-  purse:RULES.purse,
-  remaining:RULES.purse,
+  purse:settings.mode === 'common' ? settings.commonPurse : settings.teamPurses[team.id] ?? settings.commonPurse,
+  remaining:settings.mode === 'common' ? settings.commonPurse : settings.teamPurses[team.id] ?? settings.commonPurse,
   minSquad:RULES.minSquad,
   maxSquad:RULES.maxSquad,
   maxOverseas:RULES.maxOverseas,

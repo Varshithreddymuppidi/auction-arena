@@ -1,0 +1,1 @@
+Place properly licensed team logo files here using the filenames documented in [`../../LOGOS.md`](../../LOGOS.md). The UI falls back to a coloured initials badge when a file is missing. No logo files are currently bundled.

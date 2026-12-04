@@ -1,8 +1,11 @@
 export type PlayerRole = 'Batter' | 'Bowler' | 'All-rounder' | 'WK-Batter'
 export type TeamStyle = 'aggressive' | 'balanced' | 'value'
+export type PurseMode = 'common' | 'individual'
+export type PurseSettings = { mode: PurseMode; commonPurse: number; teamPurses: Record<string, number> }
 export type PlayerCategory = 'Capped Indian' | 'Uncapped Indian' | 'Capped Overseas' | 'Uncapped Overseas'
 export type Player = {
   id: string
+  espnId?: string
   name: string
   country: string
   countryCode: string
@@ -56,9 +59,11 @@ export type AuctionState = {
   seed: number
   unsoldPlayers: Player[]
   secondChanceStarted: boolean
+  purseSettings: PurseSettings
 }
 export type Action =
   | { type: 'SELECT_TEAM'; teamId: string }
+  | { type: 'CONFIGURE_PURSE'; settings: PurseSettings }
   | { type: 'START' }
   | { type: 'TOGGLE_PAUSE' }
   | { type: 'RESET' }
