@@ -1,6 +1,6 @@
 import { DEFAULT_PURSE_SETTINGS, RULES } from '../data/teams'
-import { DEFAULT_RETAINED_PRICE_SETTINGS, MINIMUM_SCRATCH_PURSE, RETAINED_PRICE_FLOOR, createModeTeams, getModePlayers } from '../data/ipl2027'
-import type { Action, AuctionMode, AuctionState, Player, PurseSettings, RetainedPriceSettings, Team } from './types'
+import { DEFAULT_RETAINED_PRICE_SETTINGS, RETAINED_PRICE_FLOOR, createModeTeams, getModePlayers } from '../data/ipl2027'
+import type { Action, AuctionLength, AuctionMode, AuctionState, Player, PurseSettings, RetainedPriceSettings, Team } from './types'
 
 const DEFAULT_SEED = 0x1a2b3c4d
 const roundMoney = (amount: number) => Math.round((amount + Number.EPSILON) * 100) / 100
@@ -55,6 +55,14 @@ function orderPool(playerPool:Player[], seed: number): { items: Player[]; seed: 
   nextSeed = retained.seed
   ordered.push(...retained.items)
   return { items:ordered, seed:nextSeed }
+}
+
+function scratchPlayerPool(retainedPrices:RetainedPriceSettings,length:AuctionLength):Player[] {
+  const pool=getModePlayers('scratch',retainedPrices)
+  const requested=length==='quick'?100:length==='standard'?200:pool.length
+  if(requested>=pool.length)return pool
+  const stride=pool.length/requested
+  return Array.from({length:requested},(_,index)=>pool[Math.floor(index*stride)])
 }
 
 const lotSeconds = (s: AuctionState) => s.secondChanceStarted ? Math.ceil(RULES.openSeconds / 2) : RULES.openSeconds
@@ -119,7 +127,8 @@ export const initialState = (
   mode:AuctionMode = 'scratch',
   retainedPriceSettings:RetainedPriceSettings = DEFAULT_RETAINED_PRICE_SETTINGS,
 ): AuctionState => {
-  const ordered = orderPool(getModePlayers(mode, retainedPriceSettings), seed)
+  const selectedPool=mode==='scratch'?scratchPlayerPool(retainedPriceSettings,purseSettings.auctionLength??'full'):getModePlayers(mode, retainedPriceSettings)
+  const ordered = orderPool(selectedPool, seed)
   return {
     teams:createModeTeams(mode, userTeamId, purseSettings), players:ordered.items, phase:'lobby', lotIndex:0,
     currentBid:0, leaderId:null, seconds:RULES.openSeconds, maxSeconds:RULES.openSeconds, bidHistory:[], results:[], userPassed:false,
@@ -173,30 +182,32 @@ export function reducer(s: AuctionState, action: Action): AuctionState {
       return initialState(DEFAULT_SEED, s.purseSettings, userTeam(s).id, action.mode, s.retainedPriceSettings)
     case 'CONFIGURE_PURSE': {
       if (s.phase !== 'lobby' || s.mode !== 'scratch') return s
-      const floor = MINIMUM_SCRATCH_PURSE
-      const clampPurse = (amount: number) => Number.isFinite(amount) ? roundMoney(Math.max(floor, Math.min(500, amount))) : RULES.purse
+      const clampPurse = (amount: number) => Number.isFinite(amount) ? roundMoney(Math.max(100, Math.min(180, amount))) : DEFAULT_PURSE_SETTINGS.commonPurse
       const enteringIndividual = s.purseSettings.mode === 'common' && action.settings.mode === 'individual'
       const hasIndividualEdits = s.teams.some(team => action.settings.teamPurses[team.id] !== s.purseSettings.teamPurses[team.id])
       const settings: PurseSettings = {
         mode:action.settings.mode === 'individual' ? 'individual' : 'common',
         commonPurse:clampPurse(action.settings.commonPurse),
         teamPurses:Object.fromEntries(s.teams.map(team => [team.id, clampPurse(enteringIndividual && !hasIndividualEdits ? team.purse : action.settings.teamPurses[team.id] ?? action.settings.commonPurse)])),
+        auctionLength:action.settings.auctionLength==='quick'||action.settings.auctionLength==='standard'?action.settings.auctionLength:'full',
       }
       const teams = s.teams.map(team => {
         const purse = settings.mode === 'common' ? settings.commonPurse : settings.teamPurses[team.id]
         return { ...team, purse, remaining:purse }
       })
-      return { ...s, purseSettings:settings, teams }
+      const lengthChanged=settings.auctionLength!==s.purseSettings.auctionLength
+      const pool=lengthChanged?orderPool(scratchPlayerPool(s.retainedPriceSettings,settings.auctionLength),DEFAULT_SEED):null
+      return { ...s, purseSettings:settings, teams, ...(pool?{players:pool.items,seed:pool.seed,lotIndex:0}: {}) }
     }
     case 'CONFIGURE_RETAINED_PRICES': {
       if (s.phase !== 'lobby' || s.mode !== 'scratch') return s
-      const clampPrice = (price:number) => Number.isFinite(price) ? roundMoney(Math.max(RETAINED_PRICE_FLOOR, Math.min(500, price))) : DEFAULT_RETAINED_PRICE_SETTINGS.defaultPrice
+      const clampPrice = (price:number) => Number.isFinite(price) ? roundMoney(Math.max(RETAINED_PRICE_FLOOR, Math.min(2, price))) : DEFAULT_RETAINED_PRICE_SETTINGS.defaultPrice
       const settings:RetainedPriceSettings = {
         mode:action.settings.mode === 'manual' ? 'manual' : 'default',
         defaultPrice:clampPrice(action.settings.defaultPrice),
         prices:Object.fromEntries(Object.entries(action.settings.prices).map(([id, price]) => [id, clampPrice(price)])),
       }
-      return { ...s, retainedPriceSettings:settings, players:orderPool(getModePlayers('scratch', settings), s.seed).items, lotIndex:0, currentBid:0, leaderId:null, ai:{} }
+      return { ...s, retainedPriceSettings:settings, players:orderPool(scratchPlayerPool(settings,s.purseSettings.auctionLength), s.seed).items, lotIndex:0, currentBid:0, leaderId:null, ai:{} }
     }
     case 'START':
       return s.phase === 'lobby' ? prepareAI({ ...s, phase:'live', seconds:lotSeconds(s), maxSeconds:lotSeconds(s), announcement:{ text:'The auction is live. Let the bidding begin.', type:'info' } }) : s

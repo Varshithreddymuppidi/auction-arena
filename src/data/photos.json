@@ -14,13 +14,7 @@
     "licenceUrl": "https://creativecommons.org/licenses/by/3.0",
     "sourceUrl": "https://commons.wikimedia.org/wiki/File:Shreyas_Iyer_2021.jpg"
   },
-  "p4": {
-    "file": "/players/p4.jpg",
-    "author": "YellowMonkey/Blnguyen",
-    "licence": "CC BY-SA 4.0",
-    "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
-    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Trent_Boult.jpg"
-  },
+  "p4": null,
   "p5": {
     "file": "/players/p5.jpg",
     "author": "paddynapper",

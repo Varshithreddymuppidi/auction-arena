@@ -1,7 +1,8 @@
 export type PlayerRole = 'Batter' | 'Bowler' | 'All-rounder' | 'WK-Batter' | 'Unknown'
 export type TeamStyle = 'aggressive' | 'balanced' | 'value'
 export type PurseMode = 'common' | 'individual'
-export type PurseSettings = { mode: PurseMode; commonPurse: number; teamPurses: Record<string, number> }
+export type AuctionLength = 'quick' | 'standard' | 'full'
+export type PurseSettings = { mode: PurseMode; commonPurse: number; teamPurses: Record<string, number>; auctionLength:AuctionLength }
 export type AuctionMode = 'mini-2027' | 'scratch'
 export type RetainedPriceSettings = { mode:'default' | 'manual'; defaultPrice:number; prices:Record<string, number> }
 export type PlayerCategory = 'Capped Indian' | 'Uncapped Indian' | 'Capped Overseas' | 'Uncapped Overseas' | 'Retained squad'

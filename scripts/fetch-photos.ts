@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { players } from '../src/data/players.ts'
@@ -126,6 +127,66 @@ function mainImageClaim(entity: WikidataEntityResponse['entities'][string]): str
   return typeof value === 'string' ? value : null
 }
 
+const portraitDetector = String.raw`
+import cv2, sys
+source, destination = sys.argv[1], sys.argv[2]
+image = cv2.imread(source)
+if image is None:
+    print('IMAGE_UNREADABLE')
+    sys.exit(3)
+gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+if cascade.empty():
+    print('HAAR_MODEL_UNAVAILABLE')
+    sys.exit(3)
+faces = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(30, 30))
+if len(faces) != 1:
+    print(f'FACE_COUNT_{len(faces)}')
+    sys.exit(2)
+x, y, face_width, face_height = [int(v) for v in faces[0]]
+height, width = image.shape[:2]
+if width / height < 0.6 or width / height > 1.2:
+    print('SOURCE_NOT_PORTRAIT_OR_NEAR_SQUARE')
+    sys.exit(2)
+if face_width / width < 0.15:
+    print('FACE_BELOW_15_PERCENT')
+    sys.exit(2)
+if face_width / width > 0.65:
+    print('FACE_TOO_TIGHTLY_CROPPED')
+    sys.exit(2)
+# Largest centered 4:5 crop, with the face center at 35% of crop height.
+if width / height > 0.8:
+    crop_height, crop_width = height, int(height * 0.8)
+else:
+    crop_width, crop_height = width, int(width / 0.8)
+face_center_x = x + face_width / 2
+face_center_y = y + face_height / 2
+left = max(0, min(width - crop_width, int(face_center_x - crop_width / 2)))
+top = max(0, min(height - crop_height, int(face_center_y - crop_height * 0.35)))
+crop = image[top:top + crop_height, left:left + crop_width]
+if not cv2.imwrite(destination, crop, [cv2.IMWRITE_JPEG_QUALITY, 95]):
+    print('CROP_WRITE_FAILED')
+    sys.exit(3)
+print('PORTRAIT_OK')
+`
+
+class LocalFaceDetectorUnavailable extends Error {}
+function detectAndCropPortrait(source:string, destination:string):boolean {
+  const interpreters:[string,string[]][]=[['python',[]],['py',['-3']]]
+  for (const [command,prefix] of interpreters) {
+    const result=spawnSync(command,[...prefix,'-c',portraitDetector,source,destination],{encoding:'utf8'})
+    if (result.error?.code==='ENOENT') continue
+    if (result.status===0) return true
+    if (result.status===2) {
+      console.warn(`  SKIP portrait: ${result.stdout.trim()}`)
+      return false
+    }
+    if (result.status===3) throw new LocalFaceDetectorUnavailable(`${result.stdout.trim()||result.stderr.trim()}. Install Python and opencv-python to run local portrait screening.`)
+    throw new Error(result.error?.message??result.stderr.trim()??'local face detector failed')
+  }
+  throw new LocalFaceDetectorUnavailable('Python was not found. Install Python and opencv-python to run local portrait screening.')
+}
+
 async function downloadJpeg(url: string, destination: string): Promise<boolean> {
   const response = await request(url, 'image/jpeg,image/*;q=0.8')
   const bytes = Buffer.from(await response.arrayBuffer())
@@ -133,12 +194,19 @@ async function downloadJpeg(url: string, destination: string): Promise<boolean> 
     console.warn('  SKIP thumbnail: Wikimedia did not return JPEG data')
     return false
   }
-  const temporary = `${destination}.part`
-  await writeFile(temporary, bytes)
-  await rename(temporary, destination)
-  return true
+  const source=`${destination}.source.jpg`
+  const cropped=`${destination}.crop.jpg`
+  try {
+    await writeFile(source,bytes)
+    if (!detectAndCropPortrait(source,cropped)) return false
+    await rm(destination,{force:true})
+    await rename(cropped,destination)
+    return true
+  } finally {
+    await rm(source,{force:true})
+    await rm(cropped,{force:true})
+  }
 }
-
 async function saveManifest(records: Record<string, PhotoAttribution | null>, completed: Set<string>, final = false) {
   const ordered: Record<string, PhotoAttribution | null> = {}
   for (const player of players) {
@@ -155,6 +223,7 @@ async function main() {
   try {
     records = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, PhotoAttribution | null>
   } catch (error) {
+      if (error instanceof LocalFaceDetectorUnavailable) throw error
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
 
@@ -164,7 +233,20 @@ async function main() {
   for (const player of players) {
     const existing = records[player.id]
     if (existing && await fileExists(path.join(root, 'public', existing.file.replace(/^\//, '')))) {
+      const destination=path.join(root,'public',existing.file.replace(/^\//,''))
+      const cropped=`${destination}.crop.jpg`
+      if (detectAndCropPortrait(destination,cropped)) {
+        await rm(destination,{force:true})
+        await rename(cropped,destination)
+        completed.add(player.id)
+        continue
+      }
+      await rm(cropped,{force:true})
+      await rm(destination,{force:true})
+      records[player.id]=null
       completed.add(player.id)
+      reasons[player.id]='existing photo failed local portrait screening'
+      await saveManifest(records,completed)
       continue
     }
     if (Object.prototype.hasOwnProperty.call(records, player.id) && existing === null) {
@@ -211,7 +293,7 @@ async function main() {
       if (!await downloadJpeg(commons.file, destination)) {
         records[player.id] = null
         completed.add(player.id)
-        reasons[player.id] = `thumbnail was not JPEG (${qid})`
+        reasons[player.id] = `image failed JPEG validation or local portrait screening (${qid})`
         await saveManifest(records, completed)
         continue
       }

@@ -21,7 +21,7 @@ type OfficialData = { season:number; purseSnapshotDate:string; sources:{ auction
 
 export const IPL_2027 = officialData as OfficialData
 export const RETAINED_PRICE_FLOOR = 0.75
-export const MINIMUM_SCRATCH_PURSE = 13.5
+export const MINIMUM_SCRATCH_PURSE = 100
 export const DEFAULT_RETAINED_PRICE_SETTINGS: RetainedPriceSettings = { mode:'default', defaultPrice:RETAINED_PRICE_FLOOR, prices:{} }
 type RetainedValuation = { id:string; officialRetentionSalary:number; estimatedBasePrice:number; estimatedMarketValue:number; valuationReason:string; franchiseTenureSeasons:number|null; franchiseTenureStartYear:number|null; franchiseTenureEndYear:number|null }
 const valuationById = new Map((valuationData as RetainedValuation[]).map(valuation => [valuation.id, valuation]))
@@ -29,6 +29,7 @@ export const getEstimatedRetainedBasePrice = (id:string) => valuationById.get(id
 
 const normalize = (name:string) => name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 const legacyByName = new Map(legacyProfiles.map(player => [normalize(player.name), player]))
+const auctionStartingPrice = (category:Player['category'], price:number) => category.startsWith('Uncapped') ? 0.3 : Math.min(2, price)
 const accent = (player:AuctionRecord|RetainedRecord) => legacyByName.get(normalize(player.name))?.accent ?? '#b29154'
 const profileFields = (name:string) => {
   const profile = legacyByName.get(normalize(name))
@@ -53,7 +54,7 @@ const fromOfficialAuctionRecord = (record:AuctionRecord):Player => {
     role:record.role,
     batting:record.batting,
     bowling:record.bowling,
-    basePrice:record.basePrice,
+    basePrice:auctionStartingPrice(record.category, record.basePrice),
     basePriceSource:'official-auction-list',
     rating:profile?.rating,
     matches:profile?.matches,
@@ -77,7 +78,7 @@ const retainedBase = (record:RetainedRecord, startingPrice:number, source:Player
     role:profile?.role ?? 'Unknown',
     batting:profile?.batting ?? 'Not listed',
     bowling:profile?.bowling ?? 'Not listed',
-    basePrice:startingPrice,
+    basePrice:source==='retained-contract'?startingPrice:Math.min(2,Math.max(RETAINED_PRICE_FLOOR,startingPrice)),
     basePriceSource:source,
     rating:profile?.rating,
     matches:profile?.matches,

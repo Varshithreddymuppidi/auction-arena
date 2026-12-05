@@ -1,7 +1,7 @@
 import type { PurseSettings, Team } from '../domain/types'
 
 export const RULES = {
-  purse: 60,
+  purse: 120,
   minSquad: 18,
   maxSquad: 25,
   maxOverseas: 8,
@@ -29,6 +29,7 @@ export const DEFAULT_PURSE_SETTINGS: PurseSettings = {
   mode:'common',
   commonPurse:RULES.purse,
   teamPurses:Object.fromEntries(franchises.map(team => [team.id, RULES.purse])),
+  auctionLength:'full',
 }
 
 export const createTeams = (userTeamId = 'csk', settings: PurseSettings = DEFAULT_PURSE_SETTINGS): Team[] => franchises.map(team => ({
