@@ -1,4 +1,4 @@
-import type { Player } from '../domain/types'
+import type { Player } from '../domain/types.ts'
 
 export const players: Player[] = [
   { id:'p1', name:'Rishabh Pant', country:'India', countryCode:'in', category:'Capped Indian', role:'WK-Batter', batting:'Left-hand bat', bowling:'—', basePrice:2, rating:94, matches:111, runs:3284, wickets:0, accent:'#e84f3f', initials:'RP' },

@@ -1,11 +1,28 @@
+import type { ChatMessage } from './auctionFeed.ts'
+
 export type PlayerRole = 'Batter' | 'Bowler' | 'All-rounder' | 'WK-Batter' | 'Unknown'
-export type TeamStyle = 'aggressive' | 'balanced' | 'value'
 export type PurseMode = 'common' | 'individual'
 export type AuctionLength = 'quick' | 'standard' | 'full'
-export type PurseSettings = { mode: PurseMode; commonPurse: number; teamPurses: Record<string, number>; auctionLength:AuctionLength }
+export type PurseSettings = {
+  mode: PurseMode
+  commonPurse: number
+  teamPurses: Record<string, number>
+  auctionLength: AuctionLength
+}
 export type AuctionMode = 'mini-2027' | 'scratch'
-export type RetainedPriceSettings = { mode:'default' | 'manual'; defaultPrice:number; prices:Record<string, number> }
+export type RetainedPriceSettings = {
+  mode: 'default' | 'manual'
+  defaultPrice: number
+  prices: Record<string, number>
+}
+export type ClockPreset = 'fast' | 'standard' | 'relaxed'
+export type ClockSettings = {
+  preset: ClockPreset
+  openSeconds: number
+  bidSeconds: number
+}
 export type PlayerCategory = 'Capped Indian' | 'Uncapped Indian' | 'Capped Overseas' | 'Uncapped Overseas' | 'Retained squad'
+
 export type Player = {
   id: string
   espnId?: string
@@ -37,6 +54,7 @@ export type Player = {
   franchiseTenureSeasons?: number | null
   franchiseTenureStartYear?: number | null
   franchiseTenureEndYear?: number | null
+  set?: string
 }
 export type ScoreComponents = {
   international: number | null
@@ -48,8 +66,8 @@ export type ScoreComponents = {
   iplMatches?: number | null
   formMatches?: number | null
   formAsOf?: string | null
-}
-export type BidEntry = { teamId: string; amount: number; at: number }
+}export type BidEntry = { teamId: string; amount: number; at: number }
+
 export type Team = {
   id: string
   name: string
@@ -57,18 +75,29 @@ export type Team = {
   city: string
   primaryColor: string
   secondaryColor: string
-  logoPath: string
   purse: number
   remaining: number
   maxOverseas: number
   minSquad: number
   maxSquad: number
   players: Player[]
-  isUser: boolean
-  style: TeamStyle
 }
+
+export type Participant = {
+  id: string
+  name: string
+  teamId: string | null
+  isHost: boolean
+  connected: boolean
+  joinedAt: number
+}
+
 export type LotResult = { player: Player; soldTo: string | null; price: number }
-export type AuctionState = {
+
+export type RoomState = {
+  roomCode: string
+  hostId: string
+  participants: Participant[]
   teams: Team[]
   players: Player[]
   phase: 'lobby' | 'live' | 'paused' | 'result' | 'complete'
@@ -79,28 +108,54 @@ export type AuctionState = {
   maxSeconds: number
   bidHistory: BidEntry[]
   results: LotResult[]
-  userPassed: boolean
+  passedTeamIds: string[]
   announcement: { text: string; type: 'sold' | 'unsold' | 'info' } | null
   hammer: number
-  ai: Record<string, number>
   seed: number
   unsoldPlayers: Player[]
   secondChanceStarted: boolean
   purseSettings: PurseSettings
   retainedPriceSettings: RetainedPriceSettings
+  clockSettings: ClockSettings
   mode: AuctionMode
+  messages: ChatMessage[]
 }
+
 export type Action =
-  | { type: 'SELECT_TEAM'; teamId: string }
+  | { type: 'JOIN_PARTICIPANT'; participantId: string; name: string; now?: number }
+  | { type: 'SET_PARTICIPANT_CONNECTED'; participantId: string; connected: boolean }
+  | { type: 'SELECT_TEAM'; participantId: string; teamId: string | null; now?: number }
+  | { type: 'SET_MODE'; actorId: string; mode: AuctionMode; now?: number }
+  | { type: 'CONFIGURE_PURSE'; actorId: string; settings: PurseSettings }
+  | { type: 'CONFIGURE_RETAINED_PRICES'; actorId: string; settings: RetainedPriceSettings }
+  | { type: 'CONFIGURE_CLOCK'; actorId: string; settings: ClockSettings }
+  | { type: 'START'; actorId: string; now?: number }
+  | { type: 'TOGGLE_PAUSE'; actorId: string; now?: number }
+  | { type: 'RESET'; actorId: string; now?: number }
+  | { type: 'BID'; actorId: string; now?: number }
+  | { type: 'PASS'; actorId: string; now?: number }
+  | { type: 'CHAT'; actorId: string; text: string; now?: number }
+  | { type: 'TICK'; now?: number }
+  | { type: 'NEXT_LOT'; now?: number }
+  | { type: 'CLEAR_ANNOUNCEMENT' }
+
+export type ClientMessage =
+  | { type: 'CREATE_ROOM'; clientId: string; name: string }
+  | { type: 'JOIN_ROOM'; roomCode: string; clientId: string; name: string }
+  | { type: 'SELECT_TEAM'; teamId: string | null }
   | { type: 'SET_MODE'; mode: AuctionMode }
   | { type: 'CONFIGURE_PURSE'; settings: PurseSettings }
   | { type: 'CONFIGURE_RETAINED_PRICES'; settings: RetainedPriceSettings }
+  | { type: 'CONFIGURE_CLOCK'; settings: ClockSettings }
   | { type: 'START' }
   | { type: 'TOGGLE_PAUSE' }
   | { type: 'RESET' }
-  | { type: 'BID'; teamId: string }
+  | { type: 'BID' }
   | { type: 'PASS' }
-  | { type: 'TICK' }
-  | { type: 'NEXT_LOT' }
-  | { type: 'AI_TURN'; teamId: string }
-  | { type: 'CLEAR_ANNOUNCEMENT' }
+  | { type: 'CHAT'; text: string }
+  | { type: 'PING' }
+
+export type ServerMessage =
+  | { type: 'ROOM_STATE'; state: RoomState }
+  | { type: 'ERROR'; code: string; message: string }
+  | { type: 'PONG' }
