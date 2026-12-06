@@ -1,8 +1,8 @@
-import officialData from './ipl2027.json'
-import valuationData from './retained-valuations.json'
-import { players as legacyProfiles } from './players'
-import type { AuctionMode, Player, PurseSettings, RetainedPriceSettings, Team } from '../domain/types'
-import { createTeams } from './teams'
+import officialData from './ipl2027.json' with { type: 'json' }
+import valuationData from './retained-valuations.json' with { type: 'json' }
+import { players as legacyProfiles } from './players.ts'
+import type { AuctionMode, Player, PurseSettings, RetainedPriceSettings, Team } from '../domain/types.ts'
+import { createTeams } from './teams.ts'
 
 type AuctionRecord = Omit<Player, 'basePrice' | 'rating' | 'matches' | 'runs' | 'wickets'> & {
   basePrice:number
@@ -119,8 +119,8 @@ export function getRetainedPlayer(record:RetainedRecord):Player {
   }
 }
 
-export function createModeTeams(mode:AuctionMode, userTeamId:string, purseSettings:PurseSettings):Team[] {
-  const generated = createTeams(userTeamId, purseSettings)
+export function createModeTeams(mode:AuctionMode, purseSettings:PurseSettings):Team[] {
+  const generated = createTeams(purseSettings)
   if (mode === 'scratch') return generated
   return generated.map(team => {
     const franchise = IPL_2027.franchises.find(candidate => candidate.id === team.id)!

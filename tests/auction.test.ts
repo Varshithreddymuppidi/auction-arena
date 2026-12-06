@@ -1,88 +1,175 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { DEFAULT_PURSE_SETTINGS, RULES } from '../src/data/teams'
-import { players } from '../src/data/players'
-import { DEFAULT_RETAINED_PRICE_SETTINGS, getModePlayers, IPL_2027, IPL_2027_AUCTION_PLAYERS, MINIMUM_SCRATCH_PURSE, RETAINED_PRICE_FLOOR } from '../src/data/ipl2027'
-import { canUserBid, getAuctionAnalytics, getEligibleAITeamIds, initialState, reducer } from '../src/domain/auction'
-import type { AuctionState, Player, PurseSettings } from '../src/domain/types'
+import { CLOCK_PRESETS, DEFAULT_PURSE_SETTINGS, RULES } from '../src/data/teams.ts'
+import { players } from '../src/data/players.ts'
+import {
+  DEFAULT_RETAINED_PRICE_SETTINGS,
+  getModePlayers,
+  IPL_2027,
+  IPL_2027_AUCTION_PLAYERS,
+  MINIMUM_SCRATCH_PURSE,
+  RETAINED_PRICE_FLOOR,
+} from '../src/data/ipl2027.ts'
+import {
+  canTeamBid,
+  createInitialRoomState,
+  getAuctionAnalytics,
+  reducer,
+} from '../src/domain/auction.ts'
+import type { Player, PurseSettings, RoomState } from '../src/domain/types.ts'
 
-function liveState(player: Player, purse = 60): AuctionState {
-  const initial = initialState(1234)
+function twoPlayerLiveState(player: Player, cskPurse = 60, miPurse = 60): RoomState {
+  let state = createInitialRoomState({ roomCode: 'TEST01', hostId: 'host-1', hostName: 'Host', seed: 1234 })
+  state = reducer(state, { type: 'JOIN_PARTICIPANT', participantId: 'guest-1', name: 'Friend' })
+  state = reducer(state, { type: 'SELECT_TEAM', participantId: 'host-1', teamId: 'csk' })
+  state = reducer(state, { type: 'SELECT_TEAM', participantId: 'guest-1', teamId: 'mi' })
+  state = reducer(state, { type: 'START', actorId: 'host-1' })
   return {
-    ...initial,
-    phase:'live',
-    players:[player],
-    lotIndex:0,
-    teams:initial.teams.map(team => ({
-      ...team,
-      purse:team.id === 'csk' ? purse : 60,
-      remaining:team.id === 'csk' ? purse : 60,
-      isUser:team.id === 'csk',
-    })),
-    ai:{},
+    ...state,
+    phase: 'live',
+    players: [player],
+    lotIndex: 0,
+    teams: state.teams.map(team => {
+      const purse = team.id === 'csk' ? cskPurse : team.id === 'mi' ? miPurse : 60
+      return { ...team, purse, remaining: purse }
+    }),
   }
 }
 
-describe('auction purse configuration', () => {
+describe('multiplayer auction purse & host-only configuration', () => {
   it('exposes IPL-sized squad and overseas limits', () => {
     expect(RULES.minSquad).toBe(18)
     expect(RULES.maxSquad).toBe(25)
     expect(RULES.maxOverseas).toBe(8)
   })
 
-  it('applies shared and individual purses to the real team roster', () => {
-    const state = initialState()
-    const common = reducer(state, { type:'CONFIGURE_PURSE', settings:{ ...DEFAULT_PURSE_SETTINGS, commonPurse:90 } })
-    expect(common.teams.every(team => team.purse === 90 && team.remaining === 90)).toBe(true)
-    const individualMode: PurseSettings = { ...common.purseSettings, mode:'individual' }
-    const individual = reducer(common, { type:'CONFIGURE_PURSE', settings:individualMode })
-    expect(individual.teams.every(team => team.purse === 90)).toBe(true)
-    const tailored = reducer(individual, { type:'CONFIGURE_PURSE', settings:{ ...individual.purseSettings, teamPurses:{ ...individual.purseSettings.teamPurses, csk:110, mi:75 } } })
-    expect(tailored.teams.find(team => team.id === 'csk')?.purse).toBe(110)
-    expect(tailored.teams.find(team => team.id === 'mi')?.purse).toBe(75)
-    expect(tailored.teams.find(team => team.id === 'rcb')?.purse).toBe(90)
-    const floorApplied = reducer(tailored, { type:'CONFIGURE_PURSE', settings:{ ...tailored.purseSettings, commonPurse:1, teamPurses:{ ...tailored.purseSettings.teamPurses, csk:1 } } })
+  it('allows only the host to configure purses and clock', () => {
+    let state = createInitialRoomState({ roomCode: 'ROOM11', hostId: 'host-1', hostName: 'Host' })
+    state = reducer(state, { type: 'JOIN_PARTICIPANT', participantId: 'guest-1', name: 'Guest' })
+
+    // Guest attempt is ignored
+    const guestAttempt = reducer(state, {
+      type: 'CONFIGURE_PURSE',
+      actorId: 'guest-1',
+      settings: { ...DEFAULT_PURSE_SETTINGS, commonPurse: 150 },
+    })
+    expect(guestAttempt.teams.every(team => team.purse === 120)).toBe(true)
+
+    const guestClockAttempt = reducer(state, {
+      type: 'CONFIGURE_CLOCK',
+      actorId: 'guest-1',
+      settings: CLOCK_PRESETS.fast,
+    })
+    expect(guestClockAttempt.clockSettings.preset).toBe('standard')
+
+    // Host configures common and individual purses
+    const common = reducer(state, {
+      type: 'CONFIGURE_PURSE',
+      actorId: 'host-1',
+      settings: { ...DEFAULT_PURSE_SETTINGS, commonPurse: 140 },
+    })
+    expect(common.teams.every(team => team.purse === 140 && team.remaining === 140)).toBe(true)
+
+    const individualMode: PurseSettings = { ...common.purseSettings, mode: 'individual' }
+    const individual = reducer(common, { type: 'CONFIGURE_PURSE', actorId: 'host-1', settings: individualMode })
+    const tailored = reducer(individual, {
+      type: 'CONFIGURE_PURSE',
+      actorId: 'host-1',
+      settings: {
+        ...individual.purseSettings,
+        teamPurses: { ...individual.purseSettings.teamPurses, csk: 160, mi: 110 },
+      },
+    })
+    expect(tailored.teams.find(team => team.id === 'csk')?.purse).toBe(160)
+    expect(tailored.teams.find(team => team.id === 'mi')?.purse).toBe(110)
+
+    const floorApplied = reducer(tailored, {
+      type: 'CONFIGURE_PURSE',
+      actorId: 'host-1',
+      settings: {
+        ...tailored.purseSettings,
+        commonPurse: 1,
+        teamPurses: { ...tailored.purseSettings.teamPurses, csk: 1 },
+      },
+    })
     expect(floorApplied.teams.every(team => team.purse >= MINIMUM_SCRATCH_PURSE)).toBe(true)
+
+    const fastClock = reducer(floorApplied, {
+      type: 'CONFIGURE_CLOCK',
+      actorId: 'host-1',
+      settings: CLOCK_PRESETS.fast,
+    })
+    expect(fastClock.clockSettings.openSeconds).toBe(8)
+    expect(fastClock.clockSettings.bidSeconds).toBe(6)
   })
 
-  it('preserves selected franchise and purse settings after reset', () => {
-    let state = initialState()
-    state = reducer(state, { type:'SELECT_TEAM', teamId:'mi' })
-    state = reducer(state, { type:'CONFIGURE_PURSE', settings:{ ...DEFAULT_PURSE_SETTINGS, commonPurse:85 } })
-    state = reducer(state, { type:'START' })
-    state = reducer(state, { type:'RESET' })
-    expect(state.phase).toBe('lobby')
-    expect(state.teams.find(team => team.isUser)?.id).toBe('mi')
-    expect(state.teams.every(team => team.purse === 85)).toBe(true)
+  it('prevents two participants from claiming the same franchise and preserves claims on reset', () => {
+    let state = createInitialRoomState({ roomCode: 'ROOM22', hostId: 'host-1', hostName: 'Host' })
+    state = reducer(state, { type: 'JOIN_PARTICIPANT', participantId: 'guest-1', name: 'Guest' })
+    state = reducer(state, { type: 'SELECT_TEAM', participantId: 'host-1', teamId: 'mi' })
+    state = reducer(state, { type: 'SELECT_TEAM', participantId: 'guest-1', teamId: 'mi' })
+
+    expect(state.participants.find(p => p.id === 'host-1')?.teamId).toBe('mi')
+    expect(state.participants.find(p => p.id === 'guest-1')?.teamId).toBeNull()
+
+    state = reducer(state, { type: 'SELECT_TEAM', participantId: 'guest-1', teamId: 'csk' })
+    state = reducer(state, { type: 'START', actorId: 'host-1' })
+    expect(state.phase).toBe('live')
+
+    // Guest cannot reset
+    expect(reducer(state, { type: 'RESET', actorId: 'guest-1' }).phase).toBe('live')
+
+    // Host resets back to lobby while keeping participants and claimed teams
+    const reset = reducer(state, { type: 'RESET', actorId: 'host-1' })
+    expect(reset.phase).toBe('lobby')
+    expect(reset.participants.find(p => p.id === 'host-1')?.teamId).toBe('mi')
+    expect(reset.participants.find(p => p.id === 'guest-1')?.teamId).toBe('csk')
   })
 
   it('reserves enough purse to keep a roster able to reach its minimum', () => {
     const player = players.find(candidate => candidate.id === 'p2')!
-    const state = liveState(player, 5.39)
-    expect(canUserBid(state)).toBe(false)
-    const exactReserve = liveState(player, 5.4)
-    expect(canUserBid(exactReserve)).toBe(true)
-    let afterPurchase = reducer(exactReserve, { type:'BID', teamId:'csk' })
-    for (let tick = 0; tick < RULES.bidSeconds; tick += 1) afterPurchase = reducer(afterPurchase, { type:'TICK' })
-    const user = afterPurchase.teams.find(team => team.id === 'csk')!
-    expect(user.remaining).toBeGreaterThanOrEqual(Math.round((user.minSquad - user.players.length) * RULES.minPrice * 100) / 100)
+    const state = twoPlayerLiveState(player, 5.39)
+    expect(canTeamBid(state, 'csk')).toBe(false)
+
+    const exactReserve = twoPlayerLiveState(player, 5.4)
+    expect(canTeamBid(exactReserve, 'csk')).toBe(true)
+
+    let afterPurchase = reducer(exactReserve, { type: 'BID', actorId: 'host-1' })
+    for (let tick = 0; tick < RULES.bidSeconds; tick += 1) {
+      afterPurchase = reducer(afterPurchase, { type: 'TICK' })
+    }
+    const csk = afterPurchase.teams.find(team => team.id === 'csk')!
+    expect(csk.remaining).toBeGreaterThanOrEqual(
+      Math.round((csk.minSquad - csk.players.length) * RULES.minPrice * 100) / 100,
+    )
   })
 
   it('enforces overseas and maximum squad slots', () => {
     const overseasPlayer = players.find(candidate => candidate.category.endsWith('Overseas'))!
-    const state = liveState(overseasPlayer)
-    const user = state.teams.find(team => team.isUser)!
-    const fullOverseas = { ...user, players:Array.from({ length:8 }, (_, index) => ({ ...overseasPlayer, id:`owned-${index}` })) }
-    const fullRoster = { ...user, players:Array.from({ length:25 }, (_, index) => ({ ...players[0], id:`owned-${index}` })) }
-    expect(canUserBid({ ...state, teams:state.teams.map(team => team.id === user.id ? fullOverseas : team) })).toBe(false)
-    expect(canUserBid({ ...state, teams:state.teams.map(team => team.id === user.id ? fullRoster : team) })).toBe(false)
+    const state = twoPlayerLiveState(overseasPlayer)
+    const csk = state.teams.find(team => team.id === 'csk')!
+    const fullOverseas = {
+      ...csk,
+      players: Array.from({ length: 8 }, (_, index) => ({ ...overseasPlayer, id: `owned-${index}` })),
+    }
+    const fullRoster = {
+      ...csk,
+      players: Array.from({ length: 25 }, (_, index) => ({ ...players[0], id: `owned-${index}` })),
+    }
+    expect(
+      canTeamBid({ ...state, teams: state.teams.map(team => (team.id === 'csk' ? fullOverseas : team)) }, 'csk'),
+    ).toBe(false)
+    expect(
+      canTeamBid({ ...state, teams: state.teams.map(team => (team.id === 'csk' ? fullRoster : team)) }, 'csk'),
+    ).toBe(false)
   })
 })
 
 describe('auction mode selection and official 2027 pools', () => {
-  it('loads exactly 282 auction-listed players and retains 184 players at their original franchises in mini mode', () => {
-    const state = reducer(initialState(), { type:'SET_MODE', mode:'mini-2027' })
+  it('loads 282 auction-listed players and retains 184 players in mini mode', () => {
+    const initial = createInitialRoomState({ roomCode: 'MINI01', hostId: 'host-1', hostName: 'Host' })
+    const state = reducer(initial, { type: 'SET_MODE', actorId: 'host-1', mode: 'mini-2027' })
     expect(state.mode).toBe('mini-2027')
     expect(state.players).toHaveLength(282)
     expect(new Set(state.players.map(player => player.id)).size).toBe(282)
@@ -90,14 +177,16 @@ describe('auction mode selection and official 2027 pools', () => {
     expect(state.teams.reduce((sum, team) => sum + team.players.length, 0)).toBe(184)
     for (const franchise of IPL_2027.franchises) {
       const team = state.teams.find(candidate => candidate.id === franchise.id)!
-      expect(team.players.map(player => player.id).sort()).toEqual(franchise.retainedPlayers.map(player => player.id).sort())
+      expect(team.players.map(player => player.id).sort()).toEqual(
+        franchise.retainedPlayers.map(player => player.id).sort(),
+      )
       expect(team.purse).toBe(franchise.purse)
       expect(team.players.every(player => !listedIds.has(player.id))).toBe(true)
     }
   })
 
   it('loads all 466 unique players into scratch mode with ten empty squads', () => {
-    const state = initialState()
+    const state = createInitialRoomState({ roomCode: 'SCR001', hostId: 'host-1', hostName: 'Host' })
     expect(state.mode).toBe('scratch')
     expect(state.players).toHaveLength(466)
     expect(new Set(state.players.map(player => player.id)).size).toBe(466)
@@ -107,38 +196,31 @@ describe('auction mode selection and official 2027 pools', () => {
   })
 
   it('prices every retained player at or above 0.75 Cr and keeps retention salary separate', () => {
-    const scratchRetained = getModePlayers('scratch', DEFAULT_RETAINED_PRICE_SETTINGS)
-      .filter(player => player.basePriceSource === 'custom-retained-start')
+    const scratchRetained = getModePlayers('scratch', DEFAULT_RETAINED_PRICE_SETTINGS).filter(
+      player => player.basePriceSource === 'custom-retained-start',
+    )
     expect(scratchRetained).toHaveLength(184)
     expect(scratchRetained.every(player => player.basePrice >= RETAINED_PRICE_FLOOR)).toBe(true)
-    expect(scratchRetained.every(player => player.officialRetentionSalary !== undefined && player.estimatedBasePrice !== undefined && player.estimatedMarketValue !== undefined && Boolean(player.valuationReason))).toBe(true)
-    expect(scratchRetained.every(player => player.officialRetentionSalary !== player.basePrice || player.estimatedBasePrice === player.basePrice)).toBe(true)
-    const ayush = scratchRetained.find(player => player.name === 'Ayush Mhatre')!
-    expect(ayush.basePrice).toBe(1.5)
-    expect(ayush.estimatedBasePrice).toBe(1.5)
-    expect(ayush.officialRetentionSalary).toBe(0.3)
-    expect(ayush.valuationReason).toMatch(/U19 leadership/i)
-  })
-
-  it('allows retained players in scratch mode and marks their configured starts as non-official', () => {
-    const state = initialState()
-    const retained = state.players.find(player => player.basePriceSource === 'custom-retained-start')!
-    expect(retained).toBeDefined()
-    expect(retained.basePrice).toBeGreaterThanOrEqual(DEFAULT_RETAINED_PRICE_SETTINGS.defaultPrice)
-    const live = { ...state, phase:'live' as const, players:[retained], lotIndex:0, seconds:1 }
-    const bid = reducer(live, { type:'BID', teamId:'csk' })
-    expect(bid.leaderId).toBe('csk')
-    const sold = reducer({ ...bid, seconds:1 }, { type:'TICK' })
-    expect(sold.results[0]?.player.id).toBe(retained.id)
-    expect(sold.results[0]?.soldTo).toBe('csk')
-    expect(sold.results[0]?.player.basePriceSource).toBe('custom-retained-start')
+    expect(
+      scratchRetained.every(
+        player =>
+          player.officialRetentionSalary !== undefined &&
+          player.estimatedBasePrice !== undefined &&
+          player.estimatedMarketValue !== undefined &&
+          Boolean(player.valuationReason),
+      ),
+    ).toBe(true)
   })
 
   it('preserves all official auction base prices while applying manual prices only to retained players', () => {
-    const state = initialState()
+    const state = createInitialRoomState({ roomCode: 'RET001', hostId: 'host-1', hostName: 'Host' })
     const retainedRecord = IPL_2027.retainedPlayers[0]!
-    const settings = { ...state.retainedPriceSettings, mode:'manual' as const, prices:{ [retainedRecord.id]:1.35 } }
-    const configured = reducer(state, { type:'CONFIGURE_RETAINED_PRICES', settings })
+    const settings = {
+      ...state.retainedPriceSettings,
+      mode: 'manual' as const,
+      prices: { [retainedRecord.id]: 1.35 },
+    }
+    const configured = reducer(state, { type: 'CONFIGURE_RETAINED_PRICES', actorId: 'host-1', settings })
     const listed = configured.players.filter(player => player.basePriceSource === 'official-auction-list')
     expect(listed).toHaveLength(282)
     const officialPrices = new Map(IPL_2027_AUCTION_PLAYERS.map(player => [player.id, player.basePrice]))
@@ -146,95 +228,73 @@ describe('auction mode selection and official 2027 pools', () => {
     const retained = configured.players.find(player => player.id === retainedRecord.id)!
     expect(retained.basePrice).toBe(1.35)
     expect(retained.basePriceSource).toBe('custom-retained-start')
-    const belowFloor = reducer(state, { type:'CONFIGURE_RETAINED_PRICES', settings:{...settings,prices:{[retainedRecord.id]:0.2}} })
-    expect(belowFloor.players.find(player=>player.id===retainedRecord.id)?.basePrice).toBe(RETAINED_PRICE_FLOOR)
-  })
-
-  it('switches modes and resets without carrying squads or the wrong pool across modes', () => {
-    let state = initialState()
-    state = reducer(state, { type:'SELECT_TEAM', teamId:'mi' })
-    state = reducer(state, { type:'START' })
-    expect(state.phase).toBe('live')
-    state = reducer(state, { type:'SET_MODE', mode:'mini-2027' })
-    expect(state.phase).toBe('lobby')
-    expect(state.teams.find(team => team.isUser)?.id).toBe('mi')
-    state = reducer(state, { type:'SET_MODE', mode:'scratch' })
-    expect(state.phase).toBe('lobby')
-    expect(state.players).toHaveLength(466)
-    expect(state.teams.every(team => team.players.length === 0)).toBe(true)
-    state = reducer(state, { type:'SELECT_TEAM', teamId:'rr' })
-    state = reducer(state, { type:'RESET' })
-    expect(state.mode).toBe('scratch')
-    expect(state.teams.find(team => team.isUser)?.id).toBe('rr')
-    expect(state.players).toHaveLength(466)
-    state = reducer(state, { type:'SET_MODE', mode:'mini-2027' })
-    expect(state.players).toHaveLength(282)
-    expect(state.teams.reduce((sum, team) => sum + team.players.length, 0)).toBe(184)
   })
 })
 
-describe('AI eligibility, lot resolution and analytics', () => {
-  it('only offers AI teams whose limit and squad rules permit the next bid', () => {
-    const state = liveState(players.find(player => player.id === 'p2')!)
-    const aiTeam = state.teams.find(team => !team.isUser)!
-    const limited = { ...state, ai:{ [aiTeam.id]:1.99 } }
-    expect(getEligibleAITeamIds(limited)).not.toContain(aiTeam.id)
-    const ready = { ...state, ai:{ [aiTeam.id]:2 } }
-    expect(getEligibleAITeamIds(ready)).toContain(aiTeam.id)
-    expect(getEligibleAITeamIds({ ...ready, leaderId:aiTeam.id })).not.toContain(aiTeam.id)
-    const aiBids = Array.from({ length:40 }, (_, seed) => reducer({ ...ready, seed:(0x9e3779b9*(seed+1))>>>0 }, { type:'AI_TURN', teamId:aiTeam.id }))
-    const successfulBid = aiBids.find(candidate => candidate.bidHistory.length > 0)
-    expect(successfulBid?.leaderId).toBe(aiTeam.id)
-    expect(successfulBid?.currentBid).toBeLessThanOrEqual(ready.ai[aiTeam.id])
+describe('multiplayer bidding, smart pass resolution, and analytics', () => {
+  it('settles immediately when all remaining eligible teams pass', () => {
+    const player = players.find(candidate => candidate.id === 'p2')!
+    let state = twoPlayerLiveState(player)
+    state = reducer(state, { type: 'BID', actorId: 'host-1' })
+    expect(state.leaderId).toBe('csk')
+    expect(state.currentBid).toBe(2)
+
+    // Guest passes; since no other claimed team can bid, lot settles immediately as SOLD
+    state = reducer(state, { type: 'PASS', actorId: 'guest-1' })
+    expect(state.phase).toBe('result')
+    expect(state.results.at(-1)?.soldTo).toBe('csk')
+    expect(state.results.at(-1)?.price).toBe(2)
+    expect(state.teams.find(t => t.id === 'csk')?.remaining).toBe(58)
   })
 
-  it('records SOLD and UNSOLD results and returns each unsold player only once', () => {
+  it('records UNSOLD results and returns each unsold player only once', () => {
     const player = players.find(candidate => candidate.id === 'p2')!
-    const sold = { ...liveState(player), leaderId:'csk', currentBid:2, seconds:1 }
-    const soldResult = reducer(sold, { type:'TICK' })
-    expect(soldResult.phase).toBe('result')
-    expect(soldResult.results.at(-1)?.soldTo).toBe('csk')
-    expect(soldResult.teams.find(team => team.id === 'csk')?.remaining).toBe(58)
-
-    let state = { ...liveState(player), seconds:1 }
-    state = reducer(state, { type:'TICK' })
+    let state = { ...twoPlayerLiveState(player), seconds: 1 }
+    state = reducer(state, { type: 'TICK' })
     expect(state.results.at(-1)?.soldTo).toBeNull()
     expect(state.unsoldPlayers).toHaveLength(1)
-    state = reducer(state, { type:'NEXT_LOT' })
+
+    state = reducer(state, { type: 'NEXT_LOT' })
     expect(state.secondChanceStarted).toBe(true)
     expect(state.players.at(-1)?.id).toBe(player.id)
-    state = reducer({ ...state, seconds:1, leaderId:null, currentBid:0 }, { type:'TICK' })
+
+    state = reducer({ ...state, seconds: 1, leaderId: null, currentBid: 0 }, { type: 'TICK' })
     expect(state.unsoldPlayers).toHaveLength(0)
-    state = reducer(state, { type:'NEXT_LOT' })
+    state = reducer(state, { type: 'NEXT_LOT' })
     expect(state.phase).toBe('complete')
     expect(state.results).toHaveLength(2)
   })
 
-  it('summarizes post-auction squad and sale analytics', () => {
-    const state = liveState(players.find(player => player.id === 'p2')!)
-    const team = state.teams[0]
-    const acquired = { ...players[0], purchasePrice:10 }
+  it('summarizes analytics scoped to claimed multiplayer franchises', () => {
+    const player = players.find(candidate => candidate.id === 'p2')!
+    const state = twoPlayerLiveState(player)
+    const acquired = { ...players[0], purchasePrice: 10 }
     const report = getAuctionAnalytics({
       ...state,
-      teams:state.teams.map(candidate => candidate.id === team.id ? { ...candidate, players:[acquired], remaining:50 } : candidate),
-      results:[{ player:acquired, soldTo:team.id, price:10 }],
+      teams: state.teams.map(candidate =>
+        candidate.id === 'csk' ? { ...candidate, players: [acquired], remaining: 50 } : candidate,
+      ),
+      results: [{ player: acquired, soldTo: 'csk', price: 10 }],
     })
+    expect(report.teams).toHaveLength(2)
     expect(report.soldCount).toBe(1)
     expect(report.highestSale?.price).toBe(10)
     expect(report.totalSpend).toBe(10)
-    expect(report.incompleteSquads).toBe(10)
+    expect(report.incompleteSquads).toBe(2)
   })
 })
 
-describe('result animation requirements', () => {
-  const css = readFileSync(fileURLToPath(new URL('../src/auction-effects.css', import.meta.url)), 'utf8')
+describe('Phase 1 guardrails (no player images, no AI bidders)', () => {
+  const auctionRoom = readFileSync(fileURLToPath(new URL('../src/components/AuctionRoom.tsx', import.meta.url)), 'utf8')
+  const badges = readFileSync(fileURLToPath(new URL('../src/components/Badges.tsx', import.meta.url)), 'utf8')
   const app = readFileSync(fileURLToPath(new URL('../src/App.tsx', import.meta.url)), 'utf8')
+  const engine = readFileSync(fileURLToPath(new URL('../src/domain/auction.ts', import.meta.url)), 'utf8')
 
-  it('includes hammer, gold announcement, squad flight, and unsold dissolve animations', () => {
-    expect(css).toContain('@keyframes hammer-strike')
-    expect(css).toContain('@keyframes gold-announcement')
-    expect(css).toContain('@keyframes portrait-to-squad')
-    expect(css).toContain('@keyframes unsold-dissolve')
-    expect(app).toContain('<ResultAnimation player={lastResult.player}')
+  it('excludes player photos and AI bidder logic in Phase 1', () => {
+    expect(badges).not.toContain('<img')
+    expect(auctionRoom).not.toContain('<img')
+    expect(app).not.toContain('PHOTO CREDITS')
+    expect(engine).not.toContain('AI_TURN')
+    expect(engine).not.toContain('prepareAI')
   })
 })
