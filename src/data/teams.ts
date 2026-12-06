@@ -1,14 +1,7 @@
+import { RULES } from '../domain/rules'
 import type { PurseSettings, Team } from '../domain/types'
 
-export const RULES = {
-  purse: 120,
-  minSquad: 18,
-  maxSquad: 25,
-  maxOverseas: 8,
-  minPrice: 0.2,
-  openSeconds: 12,
-  bidSeconds: 9,
-} as const
+export { RULES } from '../domain/rules'
 
 type TeamSeed = Pick<Team, 'id' | 'name' | 'short' | 'city' | 'primaryColor' | 'secondaryColor' | 'style'>
 

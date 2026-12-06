@@ -18,6 +18,9 @@ export type Player = {
   bowling: string
   basePrice: number
   rating?: number
+  internationalCaps?: number[] | null
+  scoreComponents?: ScoreComponents | null
+  statsAsOf?: string | null
   matches?: number
   runs?: number
   wickets?: number
@@ -34,6 +37,17 @@ export type Player = {
   franchiseTenureSeasons?: number | null
   franchiseTenureStartYear?: number | null
   franchiseTenureEndYear?: number | null
+}
+export type ScoreComponents = {
+  international: number | null
+  domestic: number | null
+  ipl: number | null
+  form: number | null
+  internationalMatches?: number | null
+  domesticMatches?: number | null
+  iplMatches?: number | null
+  formMatches?: number | null
+  formAsOf?: string | null
 }
 export type BidEntry = { teamId: string; amount: number; at: number }
 export type Team = {

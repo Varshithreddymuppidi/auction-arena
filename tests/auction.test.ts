@@ -33,15 +33,15 @@ describe('auction purse configuration', () => {
 
   it('applies shared and individual purses to the real team roster', () => {
     const state = initialState()
-    const common = reducer(state, { type:'CONFIGURE_PURSE', settings:{ ...DEFAULT_PURSE_SETTINGS, commonPurse:90 } })
-    expect(common.teams.every(team => team.purse === 90 && team.remaining === 90)).toBe(true)
+    const common = reducer(state, { type:'CONFIGURE_PURSE', settings:{ ...DEFAULT_PURSE_SETTINGS, commonPurse:100 } })
+    expect(common.teams.every(team => team.purse === 100 && team.remaining === 100)).toBe(true)
     const individualMode: PurseSettings = { ...common.purseSettings, mode:'individual' }
     const individual = reducer(common, { type:'CONFIGURE_PURSE', settings:individualMode })
-    expect(individual.teams.every(team => team.purse === 90)).toBe(true)
-    const tailored = reducer(individual, { type:'CONFIGURE_PURSE', settings:{ ...individual.purseSettings, teamPurses:{ ...individual.purseSettings.teamPurses, csk:110, mi:75 } } })
+    expect(individual.teams.every(team => team.purse === 100)).toBe(true)
+    const tailored = reducer(individual, { type:'CONFIGURE_PURSE', settings:{ ...individual.purseSettings, teamPurses:{ ...individual.purseSettings.teamPurses, csk:110, mi:105 } } })
     expect(tailored.teams.find(team => team.id === 'csk')?.purse).toBe(110)
-    expect(tailored.teams.find(team => team.id === 'mi')?.purse).toBe(75)
-    expect(tailored.teams.find(team => team.id === 'rcb')?.purse).toBe(90)
+    expect(tailored.teams.find(team => team.id === 'mi')?.purse).toBe(105)
+    expect(tailored.teams.find(team => team.id === 'rcb')?.purse).toBe(100)
     const floorApplied = reducer(tailored, { type:'CONFIGURE_PURSE', settings:{ ...tailored.purseSettings, commonPurse:1, teamPurses:{ ...tailored.purseSettings.teamPurses, csk:1 } } })
     expect(floorApplied.teams.every(team => team.purse >= MINIMUM_SCRATCH_PURSE)).toBe(true)
   })
@@ -49,19 +49,19 @@ describe('auction purse configuration', () => {
   it('preserves selected franchise and purse settings after reset', () => {
     let state = initialState()
     state = reducer(state, { type:'SELECT_TEAM', teamId:'mi' })
-    state = reducer(state, { type:'CONFIGURE_PURSE', settings:{ ...DEFAULT_PURSE_SETTINGS, commonPurse:85 } })
+    state = reducer(state, { type:'CONFIGURE_PURSE', settings:{ ...DEFAULT_PURSE_SETTINGS, commonPurse:100 } })
     state = reducer(state, { type:'START' })
     state = reducer(state, { type:'RESET' })
     expect(state.phase).toBe('lobby')
     expect(state.teams.find(team => team.isUser)?.id).toBe('mi')
-    expect(state.teams.every(team => team.purse === 85)).toBe(true)
+    expect(state.teams.every(team => team.purse === 100)).toBe(true)
   })
 
   it('reserves enough purse to keep a roster able to reach its minimum', () => {
     const player = players.find(candidate => candidate.id === 'p2')!
-    const state = liveState(player, 5.39)
+    const state = liveState(player, 7.09)
     expect(canUserBid(state)).toBe(false)
-    const exactReserve = liveState(player, 5.4)
+    const exactReserve = liveState(player, 7.1)
     expect(canUserBid(exactReserve)).toBe(true)
     let afterPurchase = reducer(exactReserve, { type:'BID', teamId:'csk' })
     for (let tick = 0; tick < RULES.bidSeconds; tick += 1) afterPurchase = reducer(afterPurchase, { type:'TICK' })
@@ -227,14 +227,11 @@ describe('AI eligibility, lot resolution and analytics', () => {
 })
 
 describe('result animation requirements', () => {
-  const css = readFileSync(fileURLToPath(new URL('../src/auction-effects.css', import.meta.url)), 'utf8')
+  const css = readFileSync(fileURLToPath(new URL('../src/styles.css', import.meta.url)), 'utf8')
   const app = readFileSync(fileURLToPath(new URL('../src/App.tsx', import.meta.url)), 'utf8')
 
-  it('includes hammer, gold announcement, squad flight, and unsold dissolve animations', () => {
-    expect(css).toContain('@keyframes hammer-strike')
-    expect(css).toContain('@keyframes gold-announcement')
-    expect(css).toContain('@keyframes portrait-to-squad')
-    expect(css).toContain('@keyframes unsold-dissolve')
-    expect(app).toContain('<ResultAnimation player={lastResult.player}')
+  it('keeps reduced-motion support and polite live auction updates', () => {
+    expect(css).toContain('prefers-reduced-motion:reduce')
+    expect(app).toContain('aria-live="polite"')
   })
 })

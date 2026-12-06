@@ -1,4 +1,5 @@
-import { DEFAULT_PURSE_SETTINGS, RULES } from '../data/teams'
+import { DEFAULT_PURSE_SETTINGS } from '../data/teams'
+import { RULES, SCORE_CONFIG } from './rules'
 import { DEFAULT_RETAINED_PRICE_SETTINGS, RETAINED_PRICE_FLOOR, createModeTeams, getModePlayers } from '../data/ipl2027'
 import type { Action, AuctionLength, AuctionMode, AuctionState, Player, PurseSettings, RetainedPriceSettings, Team } from './types'
 
@@ -68,23 +69,45 @@ function scratchPlayerPool(retainedPrices:RetainedPriceSettings,length:AuctionLe
 const lotSeconds = (s: AuctionState) => s.secondChanceStarted ? Math.ceil(RULES.openSeconds / 2) : RULES.openSeconds
 const bidSeconds = (s: AuctionState) => s.secondChanceStarted ? Math.ceil(RULES.bidSeconds / 2) : RULES.bidSeconds
 
-export function fairValue(player: Player): number {
-  const ratingCurve = Math.max(0, ((player.rating ?? 80) - 80) / 16)
-  const ratingValue = 0.5 + (ratingCurve ** 2.2) * 22
-  const overseas = isOverseasPlayer(player)
-  return roundMoney(Math.max(player.basePrice, player.estimatedMarketValue ?? 0, ratingValue * (player.role === 'WK-Batter' ? 1.1 : 1) * (overseas ? 0.9 : 1), RULES.minPrice))
+export function fairValue(player: Player, purse: number = RULES.purse): number {
+  const score = playerScore(player)
+  const { floor, exponent, scale, referencePurse } = SCORE_CONFIG.fairValue
+  return roundMoney(floor + (score / 100) ** exponent * scale * (purse / referencePurse))
+}
+
+export function playerScore(player: Player): number {
+  const components = player.scoreComponents
+  if (!components) return Math.max(0, Math.min(100, player.rating ?? 0))
+  const isUncapped = player.category.startsWith('Uncapped')
+  const hasInternationalHistory = player.internationalCaps?.some(caps => caps > 0)
+  const weights = hasInternationalHistory === false
+    ? components.ipl === null
+      ? SCORE_CONFIG.domesticOnlyNoIplWeights
+      : SCORE_CONFIG.domesticOnlyWeights
+    : components.ipl === null ? SCORE_CONFIG.noIplWeights : SCORE_CONFIG.weights
+  const available = (['international', 'domestic', 'ipl', 'form'] as const)
+    .filter(key => components[key] !== null && components[key] !== undefined)
+  if (!available.length) return Math.max(0, Math.min(100, player.rating ?? 0))
+  const totalWeight = available.reduce((sum, key) => sum + weights[key], 0)
+  const score = available.reduce((sum, key) => {
+    const matches = components[`${key}Matches` as keyof typeof components] as number | null ?? null
+    const shrink = matches === null ? 1 : matches / (matches + SCORE_CONFIG.shrinkageMatches)
+    const shrunk = 50 + ((components[key] as number) - 50) * shrink
+    return sum + shrunk * weights[key]
+  }, 0) / totalWeight
+  return Math.round(score * (isUncapped ? SCORE_CONFIG.tierFactor.uncapped : SCORE_CONFIG.tierFactor.capped) * 10) / 10
 }
 
 export const isOverseasPlayer = (player:Player) => player.overseas ?? player.category.endsWith('Overseas')
 
 export function nextBidAmount(currentBid: number, basePrice: number): number {
   if (currentBid <= 0) return roundMoney(Math.max(RULES.minPrice, basePrice))
-  const increment = currentBid < 1 ? 0.05 : currentBid < 2 ? 0.1 : currentBid < 5 ? 0.25 : currentBid < 10 ? 0.5 : 1
+  const increment = RULES.bidLadder.find(step => currentBid < step.below)?.increment ?? 1
   return roundMoney(currentBid + increment)
 }
 
 function bidReserve(team: Team): number {
-  return roundMoney(Math.max(0, team.minSquad - team.players.length - 1) * RULES.minPrice)
+  return roundMoney(Math.max(0, team.minSquad - team.players.length - 1) * RULES.minimumReservePerSlot)
 }
 
 function eligible(team: Team, player: Player, amount: number): boolean {
@@ -114,7 +137,7 @@ function prepareAI(s: AuctionState): AuctionState {
     const slotsLeft = Math.max(0, team.maxSquad - team.players.length)
     const affordability = Math.max(0, team.remaining - bidReserve(team))
     const purseCap = slotsLeft > 0 ? Math.max(2.5 * team.remaining / slotsLeft, player.basePrice) : 0
-    const willingness = fairValue(player) * roleNeed * styleFactor[team.style] * (0.75 + variation.value * 0.5)
+    const willingness = fairValue(player, team.purse) * roleNeed * styleFactor[team.style] * (0.75 + variation.value * 0.5)
     ai[team.id] = roundMoney(Math.max(0, Math.min(willingness, purseCap, affordability)))
   }
   return { ...s, ai, seed }
@@ -276,15 +299,45 @@ export function getEligibleAITeamIds(s: AuctionState): string[] {
 export function getAuctionAnalytics(s: AuctionState) {
   const teamReports = s.teams.map(team => {
     const spend = roundMoney(team.purse - team.remaining)
-    const ratingTotal = team.players.reduce((sum, player) => sum + (player.rating ?? 0), 0)
+    const byScore = [...team.players].sort((a, b) => playerScore(b) - playerScore(a))
+    const overseasFirst = byScore.filter(player => !isOverseasPlayer(player))
+    const overseas = byScore.filter(isOverseasPlayer)
+    const wk = byScore.find(player => player.role === 'WK-Batter')
+    const bowlers = byScore.filter(player => player.role === 'Bowler' || player.role === 'All-rounder')
+    const chosen: Player[] = []
+    const add = (player: Player) => {
+      if (chosen.length < 11 && !chosen.some(candidate => candidate.id === player.id)
+          && (!isOverseasPlayer(player) || chosen.filter(isOverseasPlayer).length < RULES.maxOverseasXI)) chosen.push(player)
+    }
+    if (wk) add(wk)
+    for (const player of bowlers) add(player)
+    for (const player of overseasFirst) add(player)
+    for (const player of overseas) add(player)
+    const bestXI = chosen.slice(0, 11)
+    const bowlingOptions = bestXI.filter(player => player.role === 'Bowler' || player.role === 'All-rounder').length
+    const overseasCount = bestXI.filter(isOverseasPlayer).length
+    const validXI = bestXI.length === 11 && bestXI.some(player => player.role === 'WK-Batter')
+      && bowlingOptions >= 5 && overseasCount <= RULES.maxOverseasXI
+    const bench = byScore.filter(player => !bestXI.some(candidate => candidate.id === player.id)).slice(0, 5)
+    const average = (players: Player[]) => players.length ? players.reduce((sum, player) => sum + playerScore(player), 0) / players.length : 0
+    const balance = validXI ? 100 : null
+    const teamRating = validXI ? roundMoney(average(bestXI) * 0.8 + average(bench) * 0.1 + (balance ?? 0) * 0.1) : null
+    const reasons = [
+      bestXI.some(player => player.role === 'WK-Batter') ? 'wicketkeeper in the XI' : 'no wicketkeeper available',
+      `${bowlingOptions} bowling options`,
+      `${overseasCount} overseas in the XI`,
+    ]
     return {
       team,
       spend,
-      averageRating:team.players.length ? Math.round(ratingTotal / team.players.length * 10) / 10 : 0,
-    overseasCount:team.players.filter(isOverseasPlayer).length,
+      averageRating:teamRating,
+      bestXI,
+      validXI,
+      reasons,
+      overseasCount:team.players.filter(isOverseasPlayer).length,
       squadComplete:team.players.length >= team.minSquad,
     }
-  }).sort((a, b) => b.averageRating - a.averageRating || b.team.players.length - a.team.players.length || a.team.short.localeCompare(b.team.short))
+  }).sort((a, b) => (b.averageRating ?? -1) - (a.averageRating ?? -1) || b.team.players.length - a.team.players.length || a.team.short.localeCompare(b.team.short))
   const highestSale = s.results.reduce<typeof s.results[number] | null>((highest, result) => result.soldTo && (!highest || result.price > highest.price) ? result : highest, null)
   return {
     teams:teamReports,
@@ -294,6 +347,41 @@ export function getAuctionAnalytics(s: AuctionState) {
     unsoldCount:s.results.filter(result => !result.soldTo).length,
     incompleteSquads:teamReports.filter(report => !report.squadComplete).length,
   }
+}
+
+export function simulateSeason(reports: ReturnType<typeof getAuctionAnalytics>['teams'], seed = 0x51ea50): Array<{ teamId: string; expectedWins: number; playoffRate: number; championRate: number }> {
+  const eligibleReports = reports.filter(report => report.averageRating !== null)
+  const samples = 1000
+  const playoffs = new Map(eligibleReports.map(report => [report.team.id, 0]))
+  const titles = new Map(eligibleReports.map(report => [report.team.id, 0]))
+  const expected = new Map(eligibleReports.map(report => [report.team.id, 0]))
+  const probability = (a: number, b: number) => 1 / (1 + Math.exp(-(a - b) / 12))
+  for (let sample = 0; sample < samples; sample += 1) {
+    const seasonWins = new Map(eligibleReports.map(report => [report.team.id, 0]))
+    let state = (seed + sample * 0x9e3779b9) >>> 0
+    const randomValue = () => { state ^= state << 13; state ^= state >>> 17; state ^= state << 5; return (state >>> 0) / 0x1_0000_0000 }
+    for (let i = 0; i < eligibleReports.length; i += 1) for (let j = i + 1; j < eligibleReports.length; j += 1) {
+      const a = eligibleReports[i]
+      const b = eligibleReports[j]
+      const distance = Math.min(j - i, eligibleReports.length - (j - i))
+      const matches = distance <= 3 || distance === 5 ? 2 : 0
+      for (let match = 0; match < matches; match += 1) {
+        const winner = randomValue() < probability(a.averageRating ?? 0, b.averageRating ?? 0) ? a : b
+        seasonWins.set(winner.team.id, (seasonWins.get(winner.team.id) ?? 0) + 1)
+      }
+    }
+    for (const [id, count] of seasonWins) expected.set(id, (expected.get(id) ?? 0) + count / samples)
+    const table = [...eligibleReports].sort((a, b) => (seasonWins.get(b.team.id) ?? 0) - (seasonWins.get(a.team.id) ?? 0) || a.team.short.localeCompare(b.team.short))
+    const topFour = table.slice(0, 4)
+    for (const team of topFour) playoffs.set(team.team.id, (playoffs.get(team.team.id) ?? 0) + 1)
+    const q1Winner = randomValue() < probability(topFour[0].averageRating ?? 0, topFour[1].averageRating ?? 0) ? topFour[0] : topFour[1]
+    const eliminatorWinner = randomValue() < probability(topFour[2].averageRating ?? 0, topFour[3].averageRating ?? 0) ? topFour[2] : topFour[3]
+    const q2Loser = q1Winner === topFour[0] ? topFour[1] : topFour[0]
+    const q2Winner = randomValue() < probability(eliminatorWinner.averageRating ?? 0, q2Loser.averageRating ?? 0) ? eliminatorWinner : q2Loser
+    const champion = randomValue() < probability(q1Winner.averageRating ?? 0, q2Winner.averageRating ?? 0) ? q1Winner : q2Winner
+    titles.set(champion.team.id, (titles.get(champion.team.id) ?? 0) + 1)
+  }
+  return eligibleReports.map(report => ({ teamId:report.team.id, expectedWins:Math.round((expected.get(report.team.id) ?? 0) * 10) / 10, playoffRate:(playoffs.get(report.team.id) ?? 0) / samples, championRate:(titles.get(report.team.id) ?? 0) / samples }))
 }
 
 export function pickSeededAITeamId(s: AuctionState): string | null {
