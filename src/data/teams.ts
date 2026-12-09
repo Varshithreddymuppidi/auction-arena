@@ -1,14 +1,7 @@
-import { RULES } from '../domain/rules'
+import { RULES } from '../domain/rules.ts'
 import type { ClockSettings, PurseSettings, Team } from '../domain/types'
 
-export { RULES } from '../domain/rules'
-
-export const CLOCK_PRESETS: Record<ClockSettings['preset'], ClockSettings> = {
-  fast: { preset: 'fast', openSeconds: 8, bidSeconds: 6 },
-  standard: { preset: 'standard', openSeconds: 12, bidSeconds: 9 },
-  relaxed: { preset: 'relaxed', openSeconds: 16, bidSeconds: 12 },
-}
-export { RULES } from '../domain/rules'
+export { RULES } from '../domain/rules.ts'
 
 export const CLOCK_PRESETS: Record<ClockSettings['preset'], ClockSettings> = {
   fast: { preset: 'fast', openSeconds: 8, bidSeconds: 6 },

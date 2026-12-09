@@ -64,6 +64,7 @@ export function useMultiplayerRoom() {
   const [error, setError] = useState<string | null>(null)
 
   const wsRef = useRef<WebSocket | null>(null)
+  const playerNameRef = useRef(playerName)
   const pendingIntentRef = useRef<ClientMessage | null>(null)
   const activeRoomRef = useRef<{ roomCode: string; name: string } | null>(null)
   const reconnectTimerRef = useRef<number | null>(null)
@@ -71,6 +72,7 @@ export function useMultiplayerRoom() {
   const manualLeaveRef = useRef(false)
 
   const setPlayerName = useCallback((name: string) => {
+    playerNameRef.current = name
     setPlayerNameState(name)
     try {
       window.localStorage.setItem(PLAYER_NAME_KEY, name)
@@ -110,6 +112,7 @@ export function useMultiplayerRoom() {
         wsRef.current = ws
 
         ws.onopen = () => {
+          if (wsRef.current !== ws) return
           opened = true
           setStatus('connected')
           const intent = pendingIntentRef.current
@@ -125,6 +128,7 @@ export function useMultiplayerRoom() {
         }
 
         ws.onmessage = event => {
+          if (wsRef.current !== ws) return
           try {
             const msg = JSON.parse(event.data as string) as ServerMessage
             if (msg.type === 'ROOM_STATE') {
@@ -133,7 +137,7 @@ export function useMultiplayerRoom() {
               const self = msg.state.participants.find(p => p.id === clientId)
               activeRoomRef.current = {
                 roomCode: msg.state.roomCode,
-                name: self?.name ?? playerName,
+                name: self?.name ?? playerNameRef.current,
               }
               setUrlRoomCode(msg.state.roomCode)
               try {
@@ -164,6 +168,7 @@ export function useMultiplayerRoom() {
         }
 
         ws.onclose = () => {
+          if (wsRef.current !== ws) return
           clearTimers()
           if (wsRef.current === ws) wsRef.current = null
           if (manualLeaveRef.current) return
@@ -191,9 +196,13 @@ export function useMultiplayerRoom() {
       }
       attempt()
     },
-    [clearTimers, clientId, playerName],
+    [clearTimers, clientId],
   )
 
+  // Mount-only: resume a previous session in this tab. Deliberately not tied
+  // to connectAndSend identity — re-running this effect used to close the
+  // socket of a just-started create/join on fresh devices (first-time name
+  // save changed state -> new connectAndSend -> cleanup closed the socket).
   useEffect(() => {
     const savedName = getSavedPlayerName().trim()
     let sessionRoom = ''
@@ -206,12 +215,16 @@ export function useMultiplayerRoom() {
     if (targetRoom && sessionRoom === targetRoom && savedName) {
       connectAndSend({ type: 'JOIN_ROOM', roomCode: targetRoom, clientId, name: savedName })
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
     return () => {
       manualLeaveRef.current = true
       clearTimers()
       wsRef.current?.close()
     }
-  }, [clearTimers, clientId, connectAndSend, initialRoomCode])
+  }, [clearTimers])
 
   const createRoom = useCallback(
     (name: string) => {
@@ -255,14 +268,27 @@ export function useMultiplayerRoom() {
     }
   }, [clearTimers])
 
-  const send = useCallback((message: ClientMessage) => {
-    const ws = wsRef.current
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
-      setError('Reconnecting to room… please wait a moment.')
-      return
-    }
-    ws.send(JSON.stringify(message))
-  }, [])
+  const send = useCallback(
+    (message: ClientMessage) => {
+      const ws = wsRef.current
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        setError('Reconnecting to room… please wait a moment.')
+        // Socket died without a reconnect being scheduled (e.g. mobile
+        // browser dropped it): rejoin the active room instead of silently
+        // swallowing the tap/click.
+        const active = activeRoomRef.current
+        if (active && (!ws || ws.readyState !== WebSocket.CONNECTING)) {
+          connectAndSend(
+            { type: 'JOIN_ROOM', roomCode: active.roomCode, clientId, name: active.name },
+            true,
+          )
+        }
+        return
+      }
+      ws.send(JSON.stringify(message))
+    },
+    [clientId, connectAndSend],
+  )
 
   const clearError = useCallback(() => setError(null), [])
 

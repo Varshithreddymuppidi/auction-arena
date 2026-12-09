@@ -840,7 +840,10 @@ export function AuctionRoom({
           )}
         </section>
 
-        <aside className={`auction-right-rail ${mobileTab === 'feed' ? 'mobile-visible' : ''}`} aria-label="Activity and sales">
+        <aside
+          className={`auction-right-rail ${mobileTab === 'feed' || mobileTab === 'stage' ? 'mobile-visible' : ''}`}
+          aria-label="Activity and sales"
+        >
           <div className="mobile-feed-chat">
             <RoomChat messages={state.messages} teams={state.teams} onSend={text => send({ type: 'CHAT', text })} />
           </div>

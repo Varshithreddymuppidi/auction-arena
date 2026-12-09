@@ -44,20 +44,6 @@ describe('multiplayer auction purse & host-only configuration', () => {
     expect(RULES.maxOverseas).toBe(8)
   })
 
-<<<<<<< HEAD
-  it('applies shared and individual purses to the real team roster', () => {
-    const state = initialState()
-    const common = reducer(state, { type:'CONFIGURE_PURSE', settings:{ ...DEFAULT_PURSE_SETTINGS, commonPurse:100 } })
-    expect(common.teams.every(team => team.purse === 100 && team.remaining === 100)).toBe(true)
-    const individualMode: PurseSettings = { ...common.purseSettings, mode:'individual' }
-    const individual = reducer(common, { type:'CONFIGURE_PURSE', settings:individualMode })
-    expect(individual.teams.every(team => team.purse === 100)).toBe(true)
-    const tailored = reducer(individual, { type:'CONFIGURE_PURSE', settings:{ ...individual.purseSettings, teamPurses:{ ...individual.purseSettings.teamPurses, csk:110, mi:105 } } })
-    expect(tailored.teams.find(team => team.id === 'csk')?.purse).toBe(110)
-    expect(tailored.teams.find(team => team.id === 'mi')?.purse).toBe(105)
-    expect(tailored.teams.find(team => team.id === 'rcb')?.purse).toBe(100)
-    const floorApplied = reducer(tailored, { type:'CONFIGURE_PURSE', settings:{ ...tailored.purseSettings, commonPurse:1, teamPurses:{ ...tailored.purseSettings.teamPurses, csk:1 } } })
-=======
   it('allows only the host to configure purses and clock', () => {
     let state = createInitialRoomState({ roomCode: 'ROOM11', hostId: 'host-1', hostName: 'Host' })
     state = reducer(state, { type: 'JOIN_PARTICIPANT', participantId: 'guest-1', name: 'Guest' })
@@ -107,7 +93,6 @@ describe('multiplayer auction purse & host-only configuration', () => {
         teamPurses: { ...tailored.purseSettings.teamPurses, csk: 1 },
       },
     })
->>>>>>> recovery-multiplayer
     expect(floorApplied.teams.every(team => team.purse >= MINIMUM_SCRATCH_PURSE)).toBe(true)
 
     const fastClock = reducer(floorApplied, {
@@ -119,17 +104,6 @@ describe('multiplayer auction purse & host-only configuration', () => {
     expect(fastClock.clockSettings.bidSeconds).toBe(6)
   })
 
-<<<<<<< HEAD
-  it('preserves selected franchise and purse settings after reset', () => {
-    let state = initialState()
-    state = reducer(state, { type:'SELECT_TEAM', teamId:'mi' })
-    state = reducer(state, { type:'CONFIGURE_PURSE', settings:{ ...DEFAULT_PURSE_SETTINGS, commonPurse:100 } })
-    state = reducer(state, { type:'START' })
-    state = reducer(state, { type:'RESET' })
-    expect(state.phase).toBe('lobby')
-    expect(state.teams.find(team => team.isUser)?.id).toBe('mi')
-    expect(state.teams.every(team => team.purse === 100)).toBe(true)
-=======
   it('prevents two participants from claiming the same franchise and preserves claims on reset', () => {
     let state = createInitialRoomState({ roomCode: 'ROOM22', hostId: 'host-1', hostName: 'Host' })
     state = reducer(state, { type: 'JOIN_PARTICIPANT', participantId: 'guest-1', name: 'Guest' })
@@ -151,25 +125,14 @@ describe('multiplayer auction purse & host-only configuration', () => {
     expect(reset.phase).toBe('lobby')
     expect(reset.participants.find(p => p.id === 'host-1')?.teamId).toBe('mi')
     expect(reset.participants.find(p => p.id === 'guest-1')?.teamId).toBe('csk')
->>>>>>> recovery-multiplayer
   })
 
   it('reserves enough purse to keep a roster able to reach its minimum', () => {
     const player = players.find(candidate => candidate.id === 'p2')!
-<<<<<<< HEAD
-    const state = liveState(player, 7.09)
-    expect(canUserBid(state)).toBe(false)
-    const exactReserve = liveState(player, 7.1)
-    expect(canUserBid(exactReserve)).toBe(true)
-    let afterPurchase = reducer(exactReserve, { type:'BID', teamId:'csk' })
-    for (let tick = 0; tick < RULES.bidSeconds; tick += 1) afterPurchase = reducer(afterPurchase, { type:'TICK' })
-    const user = afterPurchase.teams.find(team => team.id === 'csk')!
-    expect(user.remaining).toBeGreaterThanOrEqual(Math.round((user.minSquad - user.players.length) * RULES.minPrice * 100) / 100)
-=======
-    const state = twoPlayerLiveState(player, 5.39)
+    const state = twoPlayerLiveState(player, 7.09)
     expect(canTeamBid(state, 'csk')).toBe(false)
 
-    const exactReserve = twoPlayerLiveState(player, 5.4)
+    const exactReserve = twoPlayerLiveState(player, 7.1)
     expect(canTeamBid(exactReserve, 'csk')).toBe(true)
 
     let afterPurchase = reducer(exactReserve, { type: 'BID', actorId: 'host-1' })
@@ -180,7 +143,6 @@ describe('multiplayer auction purse & host-only configuration', () => {
     expect(csk.remaining).toBeGreaterThanOrEqual(
       Math.round((csk.minSquad - csk.players.length) * RULES.minPrice * 100) / 100,
     )
->>>>>>> recovery-multiplayer
   })
 
   it('enforces overseas and maximum squad slots', () => {
@@ -322,28 +284,17 @@ describe('multiplayer bidding, smart pass resolution, and analytics', () => {
   })
 })
 
-<<<<<<< HEAD
-describe('result animation requirements', () => {
-  const css = readFileSync(fileURLToPath(new URL('../src/styles.css', import.meta.url)), 'utf8')
-=======
 describe('Phase 1 guardrails (no player images, no AI bidders)', () => {
   const auctionRoom = readFileSync(fileURLToPath(new URL('../src/components/AuctionRoom.tsx', import.meta.url)), 'utf8')
   const badges = readFileSync(fileURLToPath(new URL('../src/components/Badges.tsx', import.meta.url)), 'utf8')
->>>>>>> recovery-multiplayer
   const app = readFileSync(fileURLToPath(new URL('../src/App.tsx', import.meta.url)), 'utf8')
   const engine = readFileSync(fileURLToPath(new URL('../src/domain/auction.ts', import.meta.url)), 'utf8')
 
-<<<<<<< HEAD
-  it('keeps reduced-motion support and polite live auction updates', () => {
-    expect(css).toContain('prefers-reduced-motion:reduce')
-    expect(app).toContain('aria-live="polite"')
-=======
   it('excludes player photos and AI bidder logic in Phase 1', () => {
     expect(badges).not.toContain('<img')
     expect(auctionRoom).not.toContain('<img')
     expect(app).not.toContain('PHOTO CREDITS')
     expect(engine).not.toContain('AI_TURN')
     expect(engine).not.toContain('prepareAI')
->>>>>>> recovery-multiplayer
   })
 })

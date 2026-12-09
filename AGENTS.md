@@ -15,9 +15,10 @@ Auction Arena is a **real-time multiplayer IPL player auction web app** built pr
 
 ## Tech Stack
 - **Frontend**: React 18 + TypeScript + Vite 6 + Lucide React + `flag-icons`
-- **Backend**: Authoritative Node.js (`node:http` + `ws`) WebSocket + REST server in `server/`
+- **Backend**: Authoritative Node.js (`node:http` + `ws`) WebSocket + REST server in `server/` (Node ≥ 22, TypeScript executed via `--experimental-strip-types`; server-graph imports need explicit `.ts` extensions)
   - In dev: Vite proxies `/ws` and `/api` to `http://localhost:3001` (same-origin WS works across LAN/mobile devices).
-  - In prod: `server/index.ts` serves built `dist/` static assets plus `/api/*` and `/ws`.
+  - In prod: `server/index.ts` serves built `dist/` static assets plus `/api/*` and `/ws` from one port (`$PORT`, default 3001).
+  - **Single-instance only**: rooms/sockets/timers are in-memory — never scale replicas, never deploy the backend to serverless (Vercel Functions). See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 - **Shared Domain**: `src/domain/auction.ts` and `src/domain/types.ts` are pure, deterministic TypeScript modules used by both the server (authoritative engine) and client (selectors, analytics, UI types).
 - **Tests**: Vitest (`tests/auction.test.ts`, `tests/multiplayer.test.ts`).
 
@@ -26,15 +27,18 @@ Auction Arena is a **real-time multiplayer IPL player auction web app** built pr
 - `npm run server` — Runs the standalone Node multiplayer server (serves `dist/` in production).
 - `npm run build` — Type-checks (`tsc -b`) and builds client bundle (`vite build`).
 - `npm test` — Runs all Vitest test suites.
+- `docker build -t auction-arena . && docker run --rm -p 3001:3001 auction-arena` — Production container (see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)).
 
 ## Repository Map
 - `src/domain/types.ts` — Core types (`Player`, `Team`, `RoomState`, `Participant`, `RoomSettings`, `Action`, `ClientMessage`, `ServerMessage`).
 - `src/domain/auction.ts` — Pure auction state reducer, eligibility, bid ladder, early lot completion when all active teams pass, analytics.
 - `src/domain/auctionFeed.ts` — Room activity & chat message types.
 - `src/data/` — Official IPL 2027 dataset (`ipl2027.json`, `ipl2027.ts`, `teams.ts`, `players.ts`, `retained-valuations.json`).
-- `src/hooks/useMultiplayerRoom.ts` — WebSocket client hook with auto-reconnect, persistent `clientId`, room creation/joining, and URL `?room=` handling.
+- `src/hooks/useMultiplayerRoom.ts` — WebSocket client hook with auto-reconnect, persistent `clientId`, room creation/joining, and URL `?room=` handling. Invariants: `connectAndSend` must not depend on `playerName` state (fresh-device socket-teardown bug — see ARCHITECTURE.md), and stale-socket events are ignored.
 - `src/App.tsx` — Entry (Create/Join), Room Lobby (Host settings + Team Picker + Share), and Mobile-first Live Auction Arena.
 - `src/styles.css` — Mobile-first design system (warm paper editorial palette `#f5f2ea` + auction emerald `#155b3b` + crisp tabular typography).
 - `server/roomManager.ts` — In-memory room store, server-side 1s auction clock & 2.6s lot-result advance timer, host authorization checks, reconnect handling.
 - `server/index.ts` — HTTP + WebSocket server entrypoint.
-- `docs/` — Detailed architecture, protocol specification, and changelog.
+- `docs/ARCHITECTURE.md` — Architecture, protocol specification, mobile UI notes, and changelog.
+- `docs/DEPLOYMENT.md` — Deployment plan (why not Vercel; Railway/Fly/Render/VPS options, constraints, checklists).
+- `Dockerfile` / `.dockerignore` / `.node-version` — Production container (Node 22) and runtime pin.

@@ -66,7 +66,9 @@ export type ScoreComponents = {
   iplMatches?: number | null
   formMatches?: number | null
   formAsOf?: string | null
-}export type BidEntry = { teamId: string; amount: number; at: number }
+}
+
+export type BidEntry = { teamId: string; amount: number; at: number }
 
 export type Team = {
   id: string
