@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Check, Clock3, Crown, Gavel, Pause, Play, RotateCcw, Shield, Trophy, Users, X } from 'lucide-react'
 import { canUserBid, getAuctionAnalytics, getCallout, getCurrentPlayer, getTeam, getUserTeam, isOverseasPlayer, nextBidAmount, playerScore, simulateSeason } from './domain/auction'
@@ -267,41 +268,43 @@ function TeamSelectionPage({teams,selectedTeamId,mode,onSelect,onBack,onEnter}:{
     <footer className="entry-footer"><span>AUCTION ARENA</span><span>{isMini?'RETAINED PLAYERS STAY WITH THEIR OFFICIAL FRANCHISE':'ALL TEN SQUADS START EMPTY'}</span><button className="credits-link" onClick={onBack}>BACK TO RULES</button></footer>
   </main>
 }
+=======
+import { useMultiplayerRoom } from './hooks/useMultiplayerRoom.ts'
+import { EntryScreen } from './components/EntryScreen.tsx'
+import { LobbyScreen } from './components/LobbyScreen.tsx'
+import { AuctionRoom } from './components/AuctionRoom.tsx'
+>>>>>>> recovery-multiplayer
 
 function App() {
-  const {state,dispatch}=useAuction()
-  const [screen,setScreen]=useState<Screen>('title')
-  const [pendingMode,setPendingMode]=useState<AuctionMode|null>(null)
-  const [selectedTeamId,setSelectedTeamId]=useState('')
-  const [openTeamId,setOpenTeamId]=useState<string|null>(null)
-  const [allSquadsOpen,setAllSquadsOpen]=useState(false)
-  const [allSquadsTab,setAllSquadsTab]=useState<'squads'|'sold'>('squads')
-  const [allSquadsTeam,setAllSquadsTeam]=useState('')
-  const [creditsReturn,setCreditsReturn]=useState<Screen>('title')
-  const user=getUserTeam(state)
-  const auctionFeed=useAuctionFeed(state,user.id,screen==='auction')
-  const player=state.phase==='result'?state.results[state.results.length-1]?.player??null:getCurrentPlayer(state)
-  const leader=getTeam(state,state.leaderId)
-  const nextPlayer=state.players[state.lotIndex+(state.phase==='result'?0:1)]
-  const recent=useMemo(()=>state.bidHistory.slice(-4).reverse(),[state.bidHistory])
-  const clockPercent=state.maxSeconds?state.seconds/state.maxSeconds*100:0
-  const callout=getCallout(state)
-  const canBid=canUserBid(state)
-  const nextAmount=nextBidAmount(state.currentBid,player?.basePrice??RULES.minPrice)
-  const reserveSlots=Math.max(0,user.minSquad-user.players.length-1)
-  const reserveAmount=reserveSlots*RULES.minPrice
-  const maxBid=Math.max(0,user.remaining-reserveAmount)
-  const canPass=state.phase==='live'&&!state.userPassed&&state.leaderId!==user.id
-  const leadingColor=leader?.primaryColor??user.primaryColor
-  const boardTeams=[user,...state.teams.filter(team=>team.id!==user.id)]
-  const drawerTeam=state.teams.find(team=>team.id===openTeamId)??null
-  const lastResult=state.phase==='result'?state.results[state.results.length-1]:undefined
-  const resultTeam=lastResult?.soldTo?getTeam(state,lastResult.soldTo):null
-  const openCredits=(from:Screen)=>{setCreditsReturn(from);setScreen('credits')}
-  const resetAuction=()=>{
-    dispatch({type:'RESET'})
+  const {
+    clientId,
+    playerName,
+    initialRoomCode,
+    roomState,
+    status,
+    error,
+    clearError,
+    createRoom,
+    joinRoom,
+    leaveRoom,
+    send,
+  } = useMultiplayerRoom()
+
+  if (!roomState) {
+    return (
+      <EntryScreen
+        initialRoomCode={initialRoomCode}
+        savedName={playerName}
+        status={status}
+        error={error}
+        onClearError={clearError}
+        onCreateRoom={createRoom}
+        onJoinRoom={joinRoom}
+      />
+    )
   }
 
+<<<<<<< HEAD
   useEffect(()=>{
     if(screen!=='auction'||state.phase!=='live'||!nextPlayer) return
     const {sources}=getPlayerPhotoSources(nextPlayer)
@@ -410,6 +413,30 @@ function App() {
     {allSquadsOpen&&<><AllSquadsOverlay teams={boardTeams} results={state.results} activeTab={allSquadsTab} setActiveTab={setAllSquadsTab} selectedTeam={allSquadsTeam||user.id} setSelectedTeam={setAllSquadsTeam} onClose={()=>setAllSquadsOpen(false)}/><StickyBidBar price={currentPrice} seconds={state.seconds} callout={callout} clockPercent={clockPercent} leaderColor={leadingColor} canBid={canBid} onBid={liveBid} onPass={livePass} canPass={canPass}/></>}
     {state.phase==='complete'&&<AuctionFinalReport state={state} onReplay={()=>{resetAuction();setScreen('rules')}}/>}
   </div>
+=======
+  return (
+    <>
+      {status === 'reconnecting' && (
+        <div className="reconnect-banner" role="status">
+          Reconnecting to room {roomState.roomCode}…
+        </div>
+      )}
+      {error && (
+        <div className="toast-banner error-toast" role="alert">
+          <span>{error}</span>
+          <button type="button" onClick={clearError}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {roomState.phase === 'lobby' ? (
+        <LobbyScreen state={roomState} clientId={clientId} send={send} onLeave={leaveRoom} />
+      ) : (
+        <AuctionRoom state={roomState} clientId={clientId} send={send} onLeave={leaveRoom} />
+      )}
+    </>
+  )
+>>>>>>> recovery-multiplayer
 }
 
 export default App
