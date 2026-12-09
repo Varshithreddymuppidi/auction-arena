@@ -28,6 +28,7 @@ Auction Arena is a **real-time multiplayer IPL player auction web app** built pr
 - `npm run build` — Type-checks (`tsc -b`) and builds client bundle (`vite build`).
 - `npm test` — Runs all Vitest test suites.
 - `docker build -t auction-arena . && docker run --rm -p 3001:3001 auction-arena` — Production container (see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)).
+- `.github/workflows/deploy-railway.yml` — On push to `main`: test + build, then deploy to Railway via CLI (needs `RAILWAY_TOKEN` secret; see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) → CI/CD). Disable Railway's native GitHub auto-deploy if using this, to avoid double deploys.
 
 ## Repository Map
 - `src/domain/types.ts` — Core types (`Player`, `Team`, `RoomState`, `Participant`, `RoomSettings`, `Action`, `ClientMessage`, `ServerMessage`).

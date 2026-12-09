@@ -76,6 +76,7 @@ Auction Arena uses an **authoritative server architecture**. All mutable auction
 - **Single-instance only**: rooms/sockets/timers are in-memory (`RoomManager`). Never scale replicas and never deploy the backend to serverless (e.g. Vercel Functions) — see DEPLOYMENT.md for why.
 - Restarts/redeploys drop live rooms; deploy between auctions.
 - LAN testing note: if the app loads on the host but times out on phones, check the host firewall first (`sudo ufw allow 3001/tcp`) — self-connections succeed even when inbound LAN traffic is dropped.
+- **CI/CD**: `.github/workflows/deploy-railway.yml` runs tests + build on push to `main` and, only if green, deploys via the Railway CLI (`railway up`, needs the `RAILWAY_TOKEN` secret). Disable Railway's native GitHub auto-deploy when using the workflow, or pushes will deploy twice. Setup/troubleshooting: [`DEPLOYMENT.md`](DEPLOYMENT.md) → “CI/CD”.
 
 ## Changelog
 

@@ -132,6 +132,59 @@ always-on instance for real games.
 
 4. Open only 80/443 in the host firewall; the Node port stays private.
 
+## CI/CD — GitHub Actions auto-deploy to Railway
+
+Workflow: **`.github/workflows/deploy-railway.yml`**
+
+```
+push to main ──► Test & Build job (npm ci → npm test → npm run build)
+                     │ passes only
+                     ▼
+                 Deploy job ──► railway up --detach ──► Railway build (Dockerfile) ──► production
+```
+
+- Triggers on every push to `main` (and manually via **Actions → Deploy to Railway → Run workflow**).
+- The deploy job only runs if tests + build pass, and only from `main`.
+- Deploys are serialized (`concurrency` group, never cancelled mid-flight).
+- Uses the committed `Dockerfile`, so CI deploys build the same image tested locally.
+
+### One-time setup (required)
+
+1. In Railway, open your project → **Settings → Tokens → Create token**
+   (a *project* token is scoped to this project/environment — simplest for CI).
+2. In GitHub, open this repo → **Settings → Secrets and variables → Actions → New repository secret**:
+   - Name: `RAILWAY_TOKEN` — Value: the token from step 1.
+3. Optional (only if the project has multiple services/environments): add
+   repository **variables** `RAILWAY_SERVICE` and/or `RAILWAY_ENVIRONMENT`
+   (Settings → Secrets and variables → Actions → Variables tab). Leave unset
+   for a single-service project using a project token.
+4. **Avoid double deploys:** if Railway's own GitHub auto-deploy is also enabled
+   for the service, each push will deploy twice (once by Railway, once by this
+   workflow, racing each other). Pick one driver:
+   - *This workflow (recommended here):* in Railway, turn off the GitHub
+     auto-deploy/webhook for the service (Service → Settings → Source), or
+   - *Railway native:* delete/disable this workflow file and let Railway deploy
+     on push by itself (but then tests no longer gate the deploy).
+
+### Verifying it works
+
+1. Push any commit to `main`.
+2. GitHub → **Actions** tab: “Deploy to Railway” should run — Test & Build, then Deploy.
+3. Railway dashboard → your service → Deployments: a new deployment appears and goes live.
+4. Open the production URL on a phone and confirm the new build is serving.
+
+### Troubleshooting
+
+- `RAILWAY_TOKEN` empty / “project not found”: the secret is missing or the
+  token was deleted/rotated — recreate it (step 1–2 above). Account tokens
+  additionally need `--project`/`--environment`; project tokens do not.
+- Deploy job passes but production didn’t change: check Railway → Deployments
+  for a failed build (the image build itself is validated by the Test & Build
+  job only for `npm test`/`npm run build`, not the Docker build) and confirm
+  only one of the two drivers in step 4 above is active.
+- Remember constraint #5: every deploy restarts the single instance and drops
+  live rooms — push deploys between auctions.
+
 ## Pre-deploy checklist
 
 - [ ] `npm test` passes (14 tests: auction engine + multiplayer guardrails)
