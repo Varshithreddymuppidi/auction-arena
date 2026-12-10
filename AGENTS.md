@@ -38,7 +38,7 @@ Auction Arena is a **real-time multiplayer IPL player auction web app** built pr
 - `src/hooks/useMultiplayerRoom.ts` — WebSocket client hook with auto-reconnect, persistent `clientId`, room creation/joining, and URL `?room=` handling. Invariants: `connectAndSend` must not depend on `playerName` state (fresh-device socket-teardown bug — see ARCHITECTURE.md), and stale-socket events are ignored.
 - `src/App.tsx` — Entry (Create/Join), Room Lobby (Host settings + Team Picker + Share), and Mobile-first Live Auction Arena.
 - `src/components/HostSettingsPanel.tsx` — Shared host settings (mode, clock presets + custom seconds, pool size, purses, retained prices) used in the lobby and the live settings drawer; set helpers (`getPlayerSetLabel`, `getAuctionSets`, `getCurrentSetInfo`, `getUpcomingPlayers`) live in `src/domain/auction.ts` and power the current-set roster (Stage strip + right rail; next player is drawn randomly during the auction, roster shown alphabetically).
-- `src/styles.css` — Mobile-first design system (warm paper editorial palette `#f5f2ea` + auction emerald `#155b3b` + crisp tabular typography).
+- `src/styles.css` — Mobile-first design system (warm paper editorial palette `#f5f2ea` + auction emerald `#155b3b` + crisp tabular typography), with phone-width spacing, wrapping live controls, readable view tabs, and enlarged icon-action touch targets.
 - `server/roomManager.ts` — In-memory room store, server-side 1s auction clock & 2.6s lot-result advance timer, host authorization checks, reconnect handling.
 - `server/index.ts` — HTTP + WebSocket server entrypoint.
 - `docs/ARCHITECTURE.md` — Architecture, protocol specification, mobile UI notes, and changelog.

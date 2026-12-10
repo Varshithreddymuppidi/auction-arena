@@ -38,6 +38,7 @@ Auction Arena uses an **authoritative server architecture**. All mutable auction
 
 ## Mobile Auction UI Notes
 - Segmented mobile tabs (Stage / Teams / Feed & Sales) apply below the `960px` desktop breakpoint; above it all three columns render together.
+- Phone-width refinements (`<= 600px`) tighten entry and lobby spacing, wrap live top-bar actions as needed, and give icon-only actions larger touch targets with clearer icon sizing. Auction tabs keep all four views reachable, and the fixed bid bar reserves space for safe-area insets. These are presentation-only changes; room actions and screen content are unchanged.
 - The Settings button (top bar) opens a host-settings drawer in the live auction (bottom sheet on mobile, side drawer on desktop) reusing `HostSettingsPanel` from the lobby; guests see read-only values. The host also gets quick clock presets in the bid console. Do not duplicate `RoomChat` to achieve this; the drawer is separate from chat.
 - The auction tabs are **Stage / Upcoming / Teams / Feed & Sales**. The current-set roster + auction-sets list live **only** in the dedicated upcoming column shown by the Upcoming tab (with the set's remaining count) — they are not rendered in the Stage column or the right rail. On mobile the tab bar is the segmented nav; on desktop the same tab bar stays visible and Upcoming swaps the right rail for the upcoming column (`auction-layout.upcoming-active`).
 - On the **Stage** tab, the right rail (room feed/chat, Latest Sales, Top Buys) is also visible below the lot/bid controls — the rail gets `mobile-visible` for both `stage` and `feed` tabs. The Feed tab remains as a rail-only view. Do not duplicate `RoomChat` instances to achieve this; toggling the existing rail is enough.
@@ -84,6 +85,9 @@ Auction Arena uses an **authoritative server architecture**. All mutable auction
 - **CI/CD**: `.github/workflows/deploy-railway.yml` runs tests + build on push to `main` and, only if green, deploys via the Railway CLI (`railway up`, needs the `RAILWAY_TOKEN` secret). Disable Railway's native GitHub auto-deploy when using the workflow, or pushes will deploy twice. Setup/troubleshooting: [`DEPLOYMENT.md`](DEPLOYMENT.md) → “CI/CD”.
 
 ## Changelog
+
+### 2026-12-10 — Mobile spacing and icon sizing polish
+- Refined entry, lobby, and live-auction spacing for phone widths; made top-bar controls wrap instead of crowding, improved tab readability, and enlarged icon-only tap targets while keeping every existing action and view available. No auction behavior or features changed.
 
 ### 2026-12-10 — Current set & auction sets live only in the Upcoming tab
 - Moved `CurrentSetRailSection` + `AuctionSetsRailSection` out of the right rail (Stage view) into a dedicated `upcoming-column` that renders only when the Upcoming tab is active: on mobile it is the tab's view; on desktop the auction tab bar is now visible and Upcoming swaps the right rail for the upcoming column (`upcoming-active` layout). Tests: 25 passing; production build passes.
