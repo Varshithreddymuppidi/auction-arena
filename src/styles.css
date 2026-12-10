@@ -1,4 +1,4 @@
-:root {
+﻿:root {
   --paper: #f5f2ea;
   --surface: #fffdf8;
   --surface-alt: #eeeae0;
@@ -14,6 +14,23 @@
   --display: 'Barlow Condensed', system-ui, sans-serif;
   --team-accent: #155b3b;
   --team-secondary: #16181d;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --paper: #12151a;
+  --surface: #1a1f27;
+  --surface-alt: #232933;
+  --ink: #f0eee8;
+  --muted: #a7a8a3;
+  --line: #353b46;
+  --emerald: #2f9a6a;
+  --emerald-soft: #17352a;
+  --coral: #e06a55;
+  --amber: #d9a23a;
+  --danger: #e05a57;
+  --team-secondary: #f0eee8;
+  color-scheme: dark;
 }
 
 * {
@@ -125,6 +142,10 @@ a:focus-visible {
   border-radius: 2px;
   flex-shrink: 0;
   box-shadow: 0 0 0 1px rgba(22, 24, 29, 0.14);
+}
+
+:root[data-theme="dark"] .player-flag {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18);
 }
 
 .wi-badge,
@@ -596,7 +617,7 @@ a:focus-visible {
   padding: 0 13px;
   border-radius: 10px;
   border: 1px solid #c9c3b7;
-  background: #fff;
+  background: var(--surface);
   font-size: 16px;
 }
 
@@ -655,6 +676,51 @@ a:focus-visible {
   background: var(--surface);
   border-color: var(--emerald);
   color: var(--emerald);
+}
+
+/* Auction room has a fourth tab (Upcoming) beside Stage/Teams/Feed & Sales */
+.mobile-section-tabs.auction-mobile-tabs {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.auction-mobile-tabs button {
+  min-width: 0;
+  font-size: 12px;
+  gap: 4px;
+  padding: 0 4px;
+}
+
+.auction-mobile-tabs button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Desktop: auction tabs stay visible so Upcoming remains reachable;
+   selecting it swaps the right rail for the upcoming column. */
+@media (min-width: 960px) {
+  .mobile-section-tabs.auction-mobile-tabs {
+    display: grid;
+    width: 100%;
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 8px 20px 0;
+    border-bottom: 0;
+    background: var(--paper);
+  }
+
+  .upcoming-column {
+    display: none;
+  }
+
+  .auction-layout.upcoming-active .upcoming-column {
+    display: flex;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .auction-layout.upcoming-active .auction-right-rail {
+    display: none;
+  }
 }
 
 /* Lobby Screen */
@@ -1094,7 +1160,7 @@ a:focus-visible {
   padding: 4px 8px;
   border-radius: 8px;
   border: 1px solid #c9c3b7;
-  background: #fff;
+  background: var(--surface);
 }
 
 .purse-input input,
@@ -1124,7 +1190,7 @@ a:focus-visible {
   padding: 0 12px;
   border-radius: 8px;
   border: 1px solid #c9c3b7;
-  background: #fff;
+  background: var(--surface);
   font-size: 16px;
 }
 
@@ -1350,7 +1416,8 @@ a:focus-visible {
 
 .teams-board,
 .stage-column,
-.auction-right-rail {
+.auction-right-rail,
+.upcoming-column {
   display: none;
   flex-direction: column;
   gap: 12px;
@@ -1359,7 +1426,8 @@ a:focus-visible {
 
 .teams-board.mobile-visible,
 .stage-column.mobile-visible,
-.auction-right-rail.mobile-visible {
+.auction-right-rail.mobile-visible,
+.upcoming-column.mobile-visible {
   display: flex;
 }
 
@@ -2009,7 +2077,7 @@ a:focus-visible {
   padding: 0 12px;
   border-radius: 9px;
   border: 1px solid #c9c3b7;
-  background: #fff;
+  background: var(--surface);
   font-size: 16px;
 }
 
@@ -2819,5 +2887,410 @@ a:focus-visible {
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Theme toggle */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.theme-toggle:hover {
+  border-color: #b9b2a5;
+  background: var(--surface-alt);
+}
+:root[data-theme="dark"] .theme-toggle:hover {
+  border-color: #596273;
+}
+
+.icon-toggle {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  justify-content: center;
+}
+
+.theme-toggle-floating {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 60;
+  box-shadow: 0 6px 18px rgba(22, 24, 29, 0.08);
+}
+:root[data-theme="dark"] .theme-toggle-floating {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.entry-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 600px) {
+  .theme-toggle-floating {
+    top: 10px;
+    right: 10px;
+  }
+}
+
+/* Up next strip (stage column) */
+.up-next-strip {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.up-next-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.up-next-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  white-space: nowrap;
+}
+
+.up-next-chip b {
+  font-size: 12px;
+}
+
+.up-next-chip small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Next set (right rail) */
+.next-set-count {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--emerald);
+  background: var(--emerald-soft);
+  border: 1px solid color-mix(in srgb, var(--emerald) 35%, transparent);
+  padding: 3px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.next-set-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.next-set-label b {
+  color: var(--ink);
+}
+
+.next-set-row {
+  display: grid;
+  grid-template-columns: 26px 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+
+.next-lot-no {
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: 14px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.next-set-row > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.next-set-row b {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.next-set-row span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.next-set-row strong {
+  font-family: var(--display);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.next-set-following {
+  font-size: 12px;
+  color: var(--muted);
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+}
+
+.next-set-following b {
+  color: var(--emerald);
+}
+
+/* Auction sets list (right rail) */
+.set-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.set-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  line-height: 1;
+}
+
+.set-chip b {
+  font-family: var(--display);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.set-chip small {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.set-chip.done {
+  opacity: 0.55;
+  color: var(--emerald);
+}
+
+.set-chip.current {
+  border-color: var(--emerald);
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.set-chip.next {
+  border-style: dashed;
+  border-color: var(--emerald);
+}
+
+/* Current set roster (right rail) */
+.current-set-row {
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+}
+
+.current-set-row strong.is-live {
+  color: var(--emerald);
+}
+
+/* Host quick clock (bid console) */
+.host-live-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+}
+
+.host-live-controls-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.clock-quick-presets {
+  display: inline-grid;
+  grid-template-columns: repeat(3, auto);
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+}
+
+.clock-quick-presets button {
+  min-height: 34px;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.1;
+}
+
+.clock-quick-presets button b {
+  font-size: 12px;
+}
+
+.clock-quick-presets button small {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.clock-quick-presets button.active {
+  background: var(--surface);
+  color: var(--emerald);
+  box-shadow: inset 0 0 0 1.5px var(--emerald);
+}
+
+/* Claim / switch franchise during auction (teams board) */
+.claim-team-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--emerald) 40%, var(--line));
+  background: var(--emerald-soft);
+}
+
+.claim-team-bar label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.claim-team-bar select {
+  min-height: 38px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+  padding: 0 8px;
+  width: 100%;
+}
+
+.claim-team-bar > button:not(.text-link) {
+  min-height: 38px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--emerald);
+  color: #fff;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.claim-team-bar > button:disabled {
+  opacity: 0.45;
+}
+
+/* Host settings drawer (live) */
+.host-settings-drawer {
+  position: fixed;
+  z-index: 50;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 82dvh;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+  border-radius: 16px 16px 0 0;
+  padding: 14px 14px 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.host-settings-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.host-settings-head h2 {
+  font-family: var(--display);
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.05;
+}
+
+.host-settings-head small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  max-width: 340px;
+}
+
+.setting-note {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.clock-seconds-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.clock-seconds-inputs .purse-input {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.clock-seconds-inputs .purse-input > div {
+  grid-template-columns: 1fr auto;
+}
+
+@media (min-width: 960px) {
+  .host-settings-drawer {
+    top: 56px;
+    left: auto;
+    right: 0;
+    bottom: 0;
+    width: min(480px, 100vw);
+    max-height: none;
+    border-radius: 0;
+    border-top: 0;
+    border-left: 1px solid var(--line);
   }
 }

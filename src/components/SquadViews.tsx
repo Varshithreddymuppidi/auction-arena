@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Shield, X } from 'lucide-react'
-import { isOverseasPlayer } from '../domain/auction.ts'
+import { getPlayerSetLabel, isOverseasPlayer } from '../domain/auction.ts'
 import type { LotResult, Player, Team } from '../domain/types.ts'
 import { PlayerFlag, PlayerMonogramCard, TeamBadge, moneyExact, roleShort } from './Badges.tsx'
 
@@ -157,7 +157,7 @@ export function AllSquadsOverlay({
       (filters.overseas === 'all' || (filters.overseas === 'overseas') === isOverseasPlayer(player))
     )
   })
-  const setName = (player: Player) => player.set ?? 'Set not listed'
+  const setName = (player: Player) => getPlayerSetLabel(player)
 
   return (
     <div className="all-squads-overlay" role="dialog" aria-modal="true" aria-label="All squads and sold log">

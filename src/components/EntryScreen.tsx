@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { ArrowRight, Gavel, Link2, ShieldCheck, Trophy, Users } from 'lucide-react'
+import { ArrowRight, Gavel, Link2, Moon, ShieldCheck, Sun, Trophy, Users } from 'lucide-react'
 import type { ConnectionStatus } from '../hooks/useMultiplayerRoom.ts'
+import { useTheme } from '../hooks/useTheme.ts'
 
 type EntryScreenProps = {
   initialRoomCode: string
@@ -25,6 +26,7 @@ export function EntryScreen({
   const [name, setName] = useState(savedName)
   const [roomCode, setRoomCode] = useState(initialRoomCode)
   const busy = status === 'connecting' || status === 'reconnecting'
+  const { theme, toggleTheme } = useTheme()
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
@@ -48,7 +50,20 @@ export function EntryScreen({
             <small>MULTIPLAYER IPL DRAFT ROOM</small>
           </div>
         </div>
-        <span className="phase-pill">PHASE 1 · LIVE ROOMS</span>
+        <div className="entry-header-actions">
+          <span className="phase-pill">PHASE 1 · LIVE ROOMS</span>
+          <button
+            type="button"
+            className="theme-toggle"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            aria-pressed={theme === 'dark'}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          >
+            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+          </button>
+        </div>
       </header>
 
       <section className="entry-grid">

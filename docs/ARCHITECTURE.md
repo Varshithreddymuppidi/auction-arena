@@ -13,9 +13,10 @@ Auction Arena uses an **authoritative server architecture**. All mutable auction
    - Reconnects existing `clientId` (preserving `isHost`, `teamId`, and connection status) or adds a new participant.
    - Guests cannot mutate `mode`, `purseSettings`, `retainedPriceSettings`, `clockSettings`, or trigger `START` / `TOGGLE_PAUSE` / `RESET`.
 3. **Team Claiming (`SELECT_TEAM`)**:
-   - Allowed only in `lobby` phase (or if `teamId` is unassigned).
+   - Allowed in any phase except `complete` (lobby claim/switch, plus late claim/switch of an *unclaimed* franchise mid-auction from the Teams board).
    - Prevents claiming a team already held by another participant.
    - Passing `teamId: null` releases the participant's current team back to the open pool.
+   - A participant whose team currently leads the live lot (`leaderId`) cannot release/switch teams until the lot settles.
    - `activeTeamIds` = teams currently claimed by participants. Only active teams participate in bidding and minimum-squad completion checks.
 4. **Live Auction (`START` -> `live` -> `result` -> `NEXT_LOT` -> `complete`)**:
    - Server runs a `1000ms` interval per active room while `phase === 'live'` (`TICK` action).
@@ -24,6 +25,8 @@ Auction Arena uses an **authoritative server architecture**. All mutable auction
      - If `leaderId !== null` and every other eligible active team has passed (or cannot afford / has full squad), the lot resolves immediately as `SOLD` to `leaderId` without forcing players to sit through dead timer seconds.
      - If `leaderId === null` and every eligible active team has passed, the lot resolves immediately as `UNSOLD`.
    - When `phase === 'result'`, server schedules `NEXT_LOT` after `2600ms`.
+   - **Host settings are changeable live** (`SET_MODE` / `CONFIGURE_PURSE` / `CONFIGURE_RETAINED_PRICES` / `CONFIGURE_CLOCK`, host-only at any phase; same-mode `SET_MODE` is a no-op). Semantics: clock applies immediately (current countdown shifts by the delta, custom `openSeconds`/`bidSeconds` clamp 3–60s); purse edits preserve spend (`remaining = newPurse − spent`, floored at 0); retained re-pricing and pool-size changes touch only unstarted lots (pool resize trims/extends the tail, preserving started lots and accelerated-round copies); switching mode resets to the lobby.
+   - **Sets, random draw & current-set roster**: Lots run set-by-set in official list order (`orderPool` groups by `getPlayerSetLabel` — official set code, normalised — or `Retained squad` for set-less retained players; pool order inside a set is preserved). The next player is **drawn randomly during the auction** at `START` and at each `NEXT_LOT` (`drawFromCurrentSet` picks uniformly from the still-unstarted players of the current set's remaining block and swaps them into the lot slot; the room seed advances per draw, and each room gets a random seed in `RoomManager.createRoom`). Teams can see exactly who is in the current set but not the draw order: `getCurrentSetInfo` returns the set's full roster with sold/unsold/current/remaining status, shown alphabetically in the Stage strip and the right-rail “Current set” panel. Mini (`mini-2027`) has 39 sets / 282 lots; Mega (`scratch`, full pool) has the same 39 sets plus a final 184-player `Retained squad` set (40 sets / 466 lots; Quick/Standard pool sizes sample subsets). `getAuctionSets` lists every set's lot range.
 5. **Reconnection & Persistence**:
    - Client stores `clientId` in `localStorage` (`auction_arena_client_id`) and display name (`auction_arena_player_name`).
    - On reconnect, `JOIN_ROOM` restores the user's host role and claimed franchise immediately.
@@ -35,6 +38,8 @@ Auction Arena uses an **authoritative server architecture**. All mutable auction
 
 ## Mobile Auction UI Notes
 - Segmented mobile tabs (Stage / Teams / Feed & Sales) apply below the `960px` desktop breakpoint; above it all three columns render together.
+- The Settings button (top bar) opens a host-settings drawer in the live auction (bottom sheet on mobile, side drawer on desktop) reusing `HostSettingsPanel` from the lobby; guests see read-only values. The host also gets quick clock presets in the bid console. Do not duplicate `RoomChat` to achieve this; the drawer is separate from chat.
+- The auction tabs are **Stage / Upcoming / Teams / Feed & Sales**. The current-set roster + auction-sets list live **only** in the dedicated upcoming column shown by the Upcoming tab (with the set's remaining count) — they are not rendered in the Stage column or the right rail. On mobile the tab bar is the segmented nav; on desktop the same tab bar stays visible and Upcoming swaps the right rail for the upcoming column (`auction-layout.upcoming-active`).
 - On the **Stage** tab, the right rail (room feed/chat, Latest Sales, Top Buys) is also visible below the lot/bid controls — the rail gets `mobile-visible` for both `stage` and `feed` tabs. The Feed tab remains as a rail-only view. Do not duplicate `RoomChat` instances to achieve this; toggling the existing rail is enough.
 
 ## WebSocket Protocol (`/ws`)
@@ -79,6 +84,26 @@ Auction Arena uses an **authoritative server architecture**. All mutable auction
 - **CI/CD**: `.github/workflows/deploy-railway.yml` runs tests + build on push to `main` and, only if green, deploys via the Railway CLI (`railway up`, needs the `RAILWAY_TOKEN` secret). Disable Railway's native GitHub auto-deploy when using the workflow, or pushes will deploy twice. Setup/troubleshooting: [`DEPLOYMENT.md`](DEPLOYMENT.md) → “CI/CD”.
 
 ## Changelog
+
+### 2026-12-10 — Current set & auction sets live only in the Upcoming tab
+- Moved `CurrentSetRailSection` + `AuctionSetsRailSection` out of the right rail (Stage view) into a dedicated `upcoming-column` that renders only when the Upcoming tab is active: on mobile it is the tab's view; on desktop the auction tab bar is now visible and Upcoming swaps the right rail for the upcoming column (`upcoming-active` layout). Tests: 25 passing; production build passes.
+
+### 2026-12-10 — Upcoming tab for the current-set roster
+- Added a fourth mobile auction tab, **Upcoming (N)**, beside Stage/Teams/Feed & Sales. It shows only the current-set roster + sets list (`upcoming-only` rail on mobile); the strip below the stage card was removed. Lobby tabs and desktop layout are unchanged. Tests: 25 passing; production build passes.
+
+### 2026-12-10 — Random draw during the auction + current-set roster
+- Draw moved from upfront pool shuffling to lot time: `START` and each `NEXT_LOT` call `drawFromCurrentSet`, picking uniformly from the current set's still-unstarted players (seeded RNG in room state; per-room random seed in `RoomManager.createRoom`). `orderPool` now only groups sets contiguously in list order.
+- New `getCurrentSetInfo` (full current-set roster with sold/unsold/current/remaining status); Stage strip and right rail now show the current set's players alphabetically (composition public, draw order hidden) instead of the ordered upcoming sequence. Tests: 24 passing; production build passes.
+
+### 2026-12-10 — Official sets: set-by-set order, random draw within each set
+- `orderPool` now groups the pool by set (`getPlayerSetLabel`: normalised official set code such as `BA1`/`UFA2`, or `Retained squad` for set-less retained players), keeps sets in official list order, and shuffles within each set — so the next lot is always a random remaining player from the current set. Mini = 39 sets/282 lots; Mega (scratch full) = same 39 sets + final 184-player `Retained squad` set (40/466).
+- `getNextSetPlayers` groups by set label (not category phase); new `getAuctionSets` lists every set with count + lot range. UI: top-bar lot label and sold log show normalised set codes, right rail gains an “Auction sets” chip list (done/current/next), and the settings summary shows the set count. Tests: 22 passing; production build passes.
+
+### 2026-12-10 — Next-set preview + live-changeable host settings
+- Auction room now shows upcoming lots: Stage “Up next” strip (next 5 lots) and right-rail “Next set” panel (remaining lots in the current phase, then the following phase preview), backed by `getUpcomingPlayers` / `getNextSetPlayers` / `getPlayerPhaseLabel` in `src/domain/auction.ts`.
+- Host settings (`SET_MODE`, `CONFIGURE_PURSE`, `CONFIGURE_RETAINED_PRICES`, `CONFIGURE_CLOCK`, pool size) are editable during `live`/`paused`/`result`/`complete` via the shared `HostSettingsPanel` (lobby + live settings drawer + bid-console quick clock presets, incl. custom open/bid seconds). Live semantics: clock shifts the current countdown; purses preserve spend; retained prices and pool size affect only unstarted lots; mode switch resets to lobby (same-mode is a no-op).
+- `SELECT_TEAM` now also allows claiming/switching to an unclaimed franchise mid-auction (not in `complete`; not while leading the current lot).
+- Fixed `orderPool` dropping players with role `Unknown` (pool is back to all 466 scratch players; leftover players are appended rather than dropped). Tests: 21 passing; production build passes.
 
 ### 2026-12-10 — Merge-conflict cleanup, fresh-device join fix, deployment prep
 - **Resolved committed merge conflicts** in `src/App.tsx`, `src/domain/auction.ts`, `src/styles.css`, and `tests/auction.test.ts` (from the multiplayer integration merge). Kept the multiplayer (`RoomState`/component-based) side throughout; deleted the old single-player monolith that was spliced into these files.

@@ -82,6 +82,8 @@ export class RoomManager {
       roomCode,
       hostId: cleanHostId,
       hostName,
+      // Per-room seed so the random in-set draws differ between rooms.
+      seed: crypto.randomInt(1, 0xffffffff),
     })
     this.rooms.set(roomCode, {
       state,

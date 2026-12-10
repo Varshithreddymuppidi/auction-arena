@@ -4,25 +4,35 @@ import {
   ArrowUpRight,
   BarChart3,
   Check,
+  Clock3,
   Crown,
   Gavel,
+  ListOrdered,
   LogOut,
   MessageSquare,
+  Moon,
   Pause,
   Play,
   RotateCcw,
   Share2,
   Shield,
+  SlidersHorizontal,
+  Sun,
   Users,
+  X,
 } from 'lucide-react'
-import { RULES } from '../data/teams.ts'
+import { CLOCK_PRESETS, RULES } from '../data/teams.ts'
 import {
   getAuctionAnalytics,
+  getAuctionSets,
   getBidEligibility,
   getCallout,
   getCurrentPlayer,
+  getCurrentSetInfo,
   getMaxBid,
+  getPlayerSetLabel,
   getTeam,
+  getUpcomingPlayers,
   isOverseasPlayer,
   nextBidAmount,
 } from '../domain/auction.ts'
@@ -30,6 +40,8 @@ import type { ClientMessage, RoomState, Team } from '../domain/types.ts'
 import { PlayerFlag, PlayerMonogramCard, TeamBadge, categoryClass, money, moneyExact } from './Badges.tsx'
 import { RoomChat } from './RoomChat.tsx'
 import { AllSquadsOverlay, SquadDrawer } from './SquadViews.tsx'
+import { HostSettingsPanel } from './HostSettingsPanel.tsx'
+import { useTheme } from '../hooks/useTheme.ts'
 
 function TeamBoardRow({
   team,
@@ -292,6 +304,104 @@ function AuctionFinalReport({
   )
 }
 
+function CurrentSetRailSection({ state }: { state: RoomState }) {
+  const currentSet = getCurrentSetInfo(state)
+  const sets = getAuctionSets(state)
+  const currentIndex = currentSet.label ? sets.findIndex(set => set.label === currentSet.label) : -1
+  const following = currentIndex >= 0 ? sets[currentIndex + 1] : undefined
+  // Alphabetical roster: teams can see exactly who is in the set, but the
+  // random draw order for the remaining players stays unknown.
+  const roster = [...currentSet.players].sort((a, b) => a.player.name.localeCompare(b.player.name))
+  const visible = roster.slice(0, 12)
+  return (
+    <section className="rail-section next-set-section" aria-label="Current set players">
+      <div className="rail-section-head">
+        <h2>Current set</h2>
+        {currentSet.label && (
+          <span className="next-set-count">
+            {currentSet.remainingCount} left · {currentSet.totalCount} total
+          </span>
+        )}
+      </div>
+      {currentSet.label ? (
+        <>
+          <p className="next-set-label">
+            <b>Set {currentSet.label}</b>
+            {currentSet.phaseLabel && <span> · {currentSet.phaseLabel}</span>}
+          </p>
+          {visible.map(entry => (
+            <article className="next-set-row current-set-row" key={`${entry.index}-${entry.player.id}`}>
+              <PlayerMonogramCard player={entry.player} teamColor={entry.player.accent ?? '#155b3b'} compact />
+              <div>
+                <b>{entry.player.name}</b>
+                <span>
+                  {entry.player.role} · {getPlayerSetLabel(entry.player)} · {entry.player.category}
+                </span>
+              </div>
+              <strong className={entry.status === 'current' ? 'is-live' : ''}>
+                {entry.status === 'current'
+                  ? 'LIVE'
+                  : entry.status === 'sold'
+                    ? money(entry.price ?? entry.player.basePrice)
+                    : entry.status === 'unsold'
+                      ? 'UNSOLD'
+                      : money(entry.player.basePrice)}
+              </strong>
+            </article>
+          ))}
+          {roster.length > visible.length && (
+            <p className="rail-empty">+{roster.length - visible.length} more players in set {currentSet.label}</p>
+          )}
+          {following && (
+            <p className="next-set-following">
+              Then <b>Set {following.label}</b> ({following.phaseLabel} · {following.count} lots) — drawn at random
+              when this set finishes.
+            </p>
+          )}
+        </>
+      ) : (
+        <p className="rail-empty">No upcoming lots.</p>
+      )}
+    </section>
+  )
+}
+
+function AuctionSetsRailSection({ state }: { state: RoomState }) {
+  const sets = getAuctionSets(state)
+  const activePlayer =
+    state.phase === 'live' || state.phase === 'paused'
+      ? getCurrentPlayer(state)
+      : (getUpcomingPlayers(state, 1)[0]?.player ?? getCurrentPlayer(state))
+  const activeIndex = activePlayer ? sets.findIndex(set => set.label === getPlayerSetLabel(activePlayer)) : -1
+
+  return (
+    <section className="rail-section sets-section" aria-label="Auction sets">
+      <div className="rail-section-head">
+        <h2>Auction sets</h2>
+        <span className="next-set-count">
+          {sets.length} sets · {state.players.length} lots
+        </span>
+      </div>
+      <div className="set-chips">
+        {sets.map((set, index) => (
+          <span
+            key={set.label}
+            className={`set-chip ${index < activeIndex ? 'done' : ''} ${index === activeIndex ? 'current' : ''} ${
+              index === activeIndex + 1 ? 'next' : ''
+            }`}
+            title={`${set.phaseLabel} · lots ${set.startLot}–${set.endLot}`}
+          >
+            <b>{set.label}</b>
+            <small>{set.count}</small>
+            {index < activeIndex && <Check size={11} />}
+          </span>
+        ))}
+      </div>
+      <p className="rail-empty">Sets run in order; the next player is drawn randomly from the current set.</p>
+    </section>
+  )
+}
+
 export function AuctionRoom({
   state,
   clientId,
@@ -303,14 +413,17 @@ export function AuctionRoom({
   send: (msg: ClientMessage) => void
   onLeave: () => void
 }) {
-  const [mobileTab, setMobileTab] = useState<'stage' | 'teams' | 'feed'>('stage')
+  const [mobileTab, setMobileTab] = useState<'stage' | 'upcoming' | 'teams' | 'feed'>('stage')
   const [openTeamId, setOpenTeamId] = useState<string | null>(null)
   const [allSquadsOpen, setAllSquadsOpen] = useState(false)
   const [allSquadsTab, setAllSquadsTab] = useState<'squads' | 'sold'>('squads')
   const [allSquadsTeam, setAllSquadsTeam] = useState('')
   const [shareNote, setShareNote] = useState<string | null>(null)
+  const [hostSettingsOpen, setHostSettingsOpen] = useState(false)
+  const [claimTeamId, setClaimTeamId] = useState('')
 
   const isHost = state.hostId === clientId
+  const { theme, toggleTheme } = useTheme()
   const self = state.participants.find(p => p.id === clientId)
   const myTeam = state.teams.find(t => t.id === self?.teamId) ?? null
   const host = state.participants.find(p => p.id === state.hostId)
@@ -340,6 +453,14 @@ export function AuctionRoom({
     return [...selfFirst, ...unclaimed]
   }, [state.teams, participantByTeam, myTeam])
 
+  const openClaimTeams = state.teams.filter(team => !participantByTeam.has(team.id))
+  const selectedClaimTeamId = openClaimTeams.some(team => team.id === claimTeamId)
+    ? claimTeamId
+    : (openClaimTeams[0]?.id ?? '')
+  const isLeadingMyTeam = Boolean(
+    myTeam && (state.phase === 'live' || state.phase === 'paused') && state.leaderId === myTeam.id,
+  )
+
   const player =
     state.phase === 'result'
       ? state.results[state.results.length - 1]?.player ?? null
@@ -360,6 +481,7 @@ export function AuctionRoom({
   const lastResult = state.phase === 'result' ? state.results[state.results.length - 1] : undefined
   const resultTeam = lastResult?.soldTo ? getTeam(state, lastResult.soldTo) : null
   const currentPrice = lastResult?.price ?? (state.currentBid || player?.basePrice || 0)
+  const currentSetInfo = getCurrentSetInfo(state)
   const latestSales = state.results.filter(result => result.soldTo).slice(-6).reverse()
   const topBuys = state.results
     .filter(result => result.soldTo)
@@ -410,6 +532,7 @@ export function AuctionRoom({
       if (event.key === 'Escape') {
         setOpenTeamId(null)
         setAllSquadsOpen(false)
+        setHostSettingsOpen(false)
         return
       }
       if ((event.key === 't' || event.key === 'T') && myTeam) {
@@ -439,6 +562,35 @@ export function AuctionRoom({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [canBid, canPass, isHost, myTeam, send, state.phase])
 
+  const hostSettingsDrawer = hostSettingsOpen ? (
+    <>
+      <button
+        type="button"
+        className="drawer-scrim"
+        onClick={() => setHostSettingsOpen(false)}
+        aria-label="Close auction settings"
+      />
+      <aside className="host-settings-drawer" aria-label="Auction settings">
+        <div className="host-settings-head">
+          <div>
+            <span className="eyebrow">{isHost ? 'HOST CONTROLS · LIVE' : 'ROOM SETTINGS · READ-ONLY'}</span>
+            <h2>Auction Settings</h2>
+            <small>
+              {isHost
+                ? 'Clock, purse, pool size, retained prices and mode can all be changed now — changes apply immediately.'
+                : 'These are the current room settings. Only the host can change them.'}
+            </small>
+          </div>
+          <button type="button" className="overlay-close" onClick={() => setHostSettingsOpen(false)}>
+            <X size={15} />
+            Close
+          </button>
+        </div>
+        <HostSettingsPanel state={state} isHost={isHost} send={send} variant="live" />
+      </aside>
+    </>
+  ) : null
+
   if (state.phase === 'complete') {
     return (
       <div className="app-shell complete-shell">
@@ -457,6 +609,19 @@ export function AuctionRoom({
               <Users size={15} />
               <span>All Squads</span>
             </button>
+            <button type="button" className="chip-button" onClick={() => setHostSettingsOpen(true)}>
+              <SlidersHorizontal size={15} />
+              <span>Settings</span>
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              onClick={toggleTheme}
+            >
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
           </div>
         </header>
         <AuctionFinalReport
@@ -465,6 +630,7 @@ export function AuctionRoom({
           onReplay={() => send({ type: 'RESET' })}
           onLeave={onLeave}
         />
+        {hostSettingsDrawer}
         {allSquadsOpen && (
           <AllSquadsOverlay
             teams={orderedTeams}
@@ -509,7 +675,7 @@ export function AuctionRoom({
                 Lot {String(Math.min(state.phase === 'result' ? state.lotIndex : state.lotIndex + 1, state.players.length)).padStart(2, '0')}{' '}
                 / {state.players.length}
               </span>
-              <b>{player?.set ?? player?.category ?? 'Draft'}</b>
+              <b>{player ? getPlayerSetLabel(player) : 'Draft'}</b>
             </div>
           </div>
 
@@ -529,6 +695,16 @@ export function AuctionRoom({
             <button type="button" className="icon-chip" onClick={openAllSquads} aria-label="All squads and sold log">
               <Users size={16} />
               <span className="desktop-only">Squads</span>
+            </button>
+            <button
+              type="button"
+              className="icon-chip"
+              onClick={() => setHostSettingsOpen(true)}
+              aria-label="Auction settings"
+              title="Settings — clock, purse, pool and retained prices can be changed during the auction"
+            >
+              <SlidersHorizontal size={16} />
+              <span className="desktop-only">Settings</span>
             </button>
 
             {isHost && (
@@ -554,6 +730,15 @@ export function AuctionRoom({
               </>
             )}
 
+            <button
+              type="button"
+              className="icon-button"
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              onClick={toggleTheme}
+            >
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
             <button type="button" className="icon-button" title="Leave room" aria-label="Leave room" onClick={onLeave}>
               <LogOut size={16} />
             </button>
@@ -566,7 +751,7 @@ export function AuctionRoom({
               Lot {String(Math.min(state.phase === 'result' ? state.lotIndex : state.lotIndex + 1, state.players.length)).padStart(2, '0')}{' '}
               / {state.players.length}
             </span>
-            <b>{player?.set ?? player?.category ?? 'Draft'}</b>
+            <b>{player ? getPlayerSetLabel(player) : 'Draft'}</b>
           </div>
           {myTeam ? (
             <button type="button" className="my-purse-pill" onClick={() => openSquad(myTeam.id)}>
@@ -608,6 +793,15 @@ export function AuctionRoom({
         </button>
         <button
           type="button"
+          className={mobileTab === 'upcoming' ? 'active' : ''}
+          onClick={() => setMobileTab('upcoming')}
+          aria-label="Upcoming players in current set"
+        >
+          <ListOrdered size={16} />
+          <span>Upcoming ({currentSetInfo.remainingCount})</span>
+        </button>
+        <button
+          type="button"
           className={mobileTab === 'feed' ? 'active' : ''}
           onClick={() => setMobileTab('feed')}
         >
@@ -616,12 +810,51 @@ export function AuctionRoom({
         </button>
       </nav>
 
-      <main className="auction-layout">
+      <main className={`auction-layout ${mobileTab === 'upcoming' ? 'upcoming-active' : ''}`}>
         <aside className={`teams-board ${mobileTab === 'teams' ? 'mobile-visible' : ''}`} aria-label="Teams board">
           <header className="teams-board-title">
             <h2>Franchises</h2>
             <span>{participantByTeam.size} active</span>
           </header>
+          {openClaimTeams.length > 0 && (
+            <div className="claim-team-bar">
+              <label>
+                <span>{myTeam ? 'Switch to an open franchise' : 'Claim an open franchise'}</span>
+                <select
+                  aria-label="Open franchise to claim"
+                  value={selectedClaimTeamId}
+                  onChange={event => setClaimTeamId(event.target.value)}
+                >
+                  {openClaimTeams.map(team => (
+                    <option key={team.id} value={team.id}>
+                      {team.short} — {team.city}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={!selectedClaimTeamId || isLeadingMyTeam}
+                title={isLeadingMyTeam ? 'You are leading the current lot — you cannot switch teams right now' : undefined}
+                onClick={() => {
+                  if (!selectedClaimTeamId) return
+                  send({ type: 'SELECT_TEAM', teamId: selectedClaimTeamId })
+                  setClaimTeamId('')
+                }}
+              >
+                {myTeam ? 'Switch' : 'Claim'}
+              </button>
+              {myTeam && !isLeadingMyTeam && (
+                <button
+                  type="button"
+                  className="text-link"
+                  onClick={() => send({ type: 'SELECT_TEAM', teamId: null })}
+                >
+                  Release
+                </button>
+              )}
+            </div>
+          )}
           <div className="teams-board-list">
             {orderedTeams.map(team => {
               const owner = participantByTeam.get(team.id)
@@ -795,7 +1028,7 @@ export function AuctionRoom({
                   </div>
                 ) : (
                   <div className="spectator-bid-banner">
-                    <span>You joined as a spectator. Only players who claimed a franchise in the lobby can bid.</span>
+                    <span>You joined as a spectator. Claim an open franchise from the Teams board to bid.</span>
                   </div>
                 )}
 
@@ -803,6 +1036,39 @@ export function AuctionRoom({
                   <div className="purse-after">
                     <span>Purse left: {moneyExact(myTeam.remaining)}</span>
                     <span>Max safe bid: {moneyExact(myMaxBid)}</span>
+                  </div>
+                )}
+
+                {isHost && (
+                  <div className="host-live-controls" aria-label="Host bidding clock quick controls">
+                    <span className="host-live-controls-label">
+                      <Clock3 size={14} />
+                      Bid clock
+                    </span>
+                    <div className="clock-quick-presets" role="group" aria-label="Bidding clock preset">
+                      {(['fast', 'standard', 'relaxed'] as const).map(preset => {
+                        const cfg = CLOCK_PRESETS[preset]
+                        const active =
+                          state.clockSettings.preset === preset &&
+                          state.clockSettings.openSeconds === cfg.openSeconds &&
+                          state.clockSettings.bidSeconds === cfg.bidSeconds
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            className={active ? 'active' : ''}
+                            aria-pressed={active}
+                            onClick={() => send({ type: 'CONFIGURE_CLOCK', settings: cfg })}
+                          >
+                            <b>{preset[0].toUpperCase() + preset.slice(1)}</b>
+                            <small>{cfg.bidSeconds}s/bid</small>
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <button type="button" className="text-link" onClick={() => setHostSettingsOpen(true)}>
+                      All settings
+                    </button>
                   </div>
                 )}
               </section>
@@ -923,7 +1189,17 @@ export function AuctionRoom({
             </button>
           )}
         </aside>
+
+        <section
+          className={`upcoming-column ${mobileTab === 'upcoming' ? 'mobile-visible' : ''}`}
+          aria-label="Upcoming players in current set"
+        >
+          <CurrentSetRailSection state={state} />
+          <AuctionSetsRailSection state={state} />
+        </section>
       </main>
+
+      {hostSettingsDrawer}
 
       {(drawerTeam || allSquadsOpen) && (
         <>

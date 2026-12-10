@@ -15,6 +15,13 @@ import {
   canTeamBid,
   createInitialRoomState,
   getAuctionAnalytics,
+  getAuctionSets,
+  getCurrentPlayer,
+  getCurrentSetInfo,
+  getNextSetPlayers,
+  getPlayerPhaseLabel,
+  getPlayerSetLabel,
+  getUpcomingPlayers,
   reducer,
 } from '../src/domain/auction.ts'
 import type { Player, PurseSettings, RoomState } from '../src/domain/types.ts'
@@ -281,6 +288,258 @@ describe('multiplayer bidding, smart pass resolution, and analytics', () => {
     expect(report.highestSale?.price).toBe(10)
     expect(report.totalSpend).toBe(10)
     expect(report.incompleteSquads).toBe(2)
+  })
+})
+
+describe('live host settings, late claims, and next-set preview', () => {
+  it('previews upcoming lots and the next set in order', () => {
+    const initial = createInitialRoomState({ roomCode: 'NEXT01', hostId: 'host-1', hostName: 'Host', seed: 1234 })
+
+    expect(getUpcomingPlayers(initial, 3).map(entry => entry.lotNumber)).toEqual([1, 2, 3])
+
+    const firstLabel = getPlayerSetLabel(initial.players[0]!)
+    const nextSet = getNextSetPlayers(initial)
+    expect(nextSet.label).toBe(firstLabel)
+    expect(nextSet.players.every(entry => getPlayerSetLabel(entry.player) === firstLabel)).toBe(true)
+    expect(nextSet.remainingCount).toBe(nextSet.players.length)
+    expect(nextSet.following?.label).toBe(getPlayerSetLabel(initial.players[nextSet.remainingCount]!))
+
+    // On the last lot of the first set, the next set is the following set.
+    const transition = nextSet.remainingCount
+    expect(transition).toBeGreaterThan(0)
+    const live = { ...initial, phase: 'live' as const, lotIndex: transition - 1 }
+    const liveNextSet = getNextSetPlayers(live)
+    expect(liveNextSet.label).toBe(nextSet.following?.label)
+    expect(liveNextSet.players[0]?.lotNumber).toBe(transition + 1)
+  })
+
+  it('runs sets in list order with the next player drawn randomly from the current set', () => {
+    // Mini: 282 auction-listed players in 39 official sets.
+    const miniInitial = createInitialRoomState({ roomCode: 'SETS01', hostId: 'host-1', hostName: 'Host' })
+    const mini = reducer(miniInitial, { type: 'SET_MODE', actorId: 'host-1', mode: 'mini-2027' })
+    const miniSets = getAuctionSets(mini)
+    expect(mini.players).toHaveLength(282)
+    expect(miniSets).toHaveLength(39)
+    expect(miniSets.reduce((sum, set) => sum + set.count, 0)).toBe(282)
+    expect(new Set(miniSets.map(set => set.label)).size).toBe(39)
+    expect(miniSets[0]?.label).toBe('BA1')
+    // Sets partition the queue into contiguous blocks, in order.
+    expect(miniSets[0]?.startLot).toBe(1)
+    expect(miniSets.at(-1)?.endLot).toBe(282)
+    for (let i = 1; i < miniSets.length; i += 1) {
+      expect(miniSets[i]?.startLot).toBe((miniSets[i - 1]?.endLot ?? 0) + 1)
+    }
+    for (const set of miniSets) {
+      const block = mini.players.slice(set.startLot - 1, set.endLot)
+      expect(block.every(player => getPlayerSetLabel(player) === set.label)).toBe(true)
+    }
+    // The first set contains exactly the official BA1 players (in shuffled order).
+    const officialBa1 = IPL_2027_AUCTION_PLAYERS.filter(player => getPlayerSetLabel(player) === 'BA1')
+      .map(player => player.id)
+      .sort()
+    const queuedBa1 = mini.players
+      .slice((miniSets[0]?.startLot ?? 1) - 1, miniSets[0]?.endLot)
+      .map(player => player.id)
+      .sort()
+    expect(queuedBa1).toEqual(officialBa1)
+
+    // Mega (scratch): same 39 sets plus the 184 retained players as one final set.
+    const megaSets = getAuctionSets(miniInitial)
+    expect(miniInitial.players).toHaveLength(466)
+    expect(megaSets).toHaveLength(40)
+    expect(megaSets.reduce((sum, set) => sum + set.count, 0)).toBe(466)
+    expect(megaSets.at(-1)).toMatchObject({ label: 'Retained squad', count: 184 })
+
+    // Once started, the opening lot is drawn from the first set.
+    let live = reducer(miniInitial, { type: 'SELECT_TEAM', participantId: 'host-1', teamId: 'csk' })
+    live = reducer(live, { type: 'START', actorId: 'host-1' })
+    expect(getPlayerSetLabel(getCurrentPlayer(live)!)).toBe('BA1')
+    expect(getPlayerPhaseLabel(getCurrentPlayer(live)!)).toBeDefined()
+  })
+
+  it('draws each lot at random from the remaining players of the current set during the auction', () => {
+    let state = createInitialRoomState({ roomCode: 'DRAW01', hostId: 'host-1', hostName: 'Host', seed: 777 })
+    state = reducer(state, { type: 'JOIN_PARTICIPANT', participantId: 'guest-1', name: 'Friend' })
+    state = reducer(state, { type: 'SELECT_TEAM', participantId: 'host-1', teamId: 'csk' })
+    state = reducer(state, { type: 'SELECT_TEAM', participantId: 'guest-1', teamId: 'mi' })
+
+    const ba1Ids = state.players.filter(player => getPlayerSetLabel(player) === 'BA1').map(player => player.id)
+    expect(ba1Ids.length).toBeGreaterThan(1)
+
+    state = reducer(state, { type: 'START', actorId: 'host-1' })
+    const firstDrawn = getCurrentPlayer(state)!
+    expect(ba1Ids).toContain(firstDrawn.id)
+    // The draw consumed RNG state but kept the set block intact as a permutation.
+    expect(state.seed).not.toBe(777)
+    expect(state.players.filter(player => getPlayerSetLabel(player) === 'BA1').map(player => player.id).sort()).toEqual(
+      [...ba1Ids].sort(),
+    )
+
+    // Settle the first lot unsold, then advance: the next lot is drawn at
+    // advance time from the players still remaining in BA1.
+    state = reducer({ ...state, seconds: 1 }, { type: 'TICK' })
+    expect(state.phase).toBe('result')
+    state = reducer(state, { type: 'NEXT_LOT' })
+    expect(state.phase).toBe('live')
+    const secondDrawn = getCurrentPlayer(state)!
+    expect(getPlayerSetLabel(secondDrawn)).toBe('BA1')
+    expect(secondDrawn.id).not.toBe(firstDrawn.id)
+    expect(state.players.filter(player => getPlayerSetLabel(player) === 'BA1').map(player => player.id).sort()).toEqual(
+      [...ba1Ids].sort(),
+    )
+  })
+
+  it('exposes the full current-set roster with sold/unsold/current/remaining status', () => {
+    let state = createInitialRoomState({ roomCode: 'DRAW02', hostId: 'host-1', hostName: 'Host', seed: 777 })
+    state = reducer(state, { type: 'SELECT_TEAM', participantId: 'host-1', teamId: 'csk' })
+    state = reducer(state, { type: 'START', actorId: 'host-1' })
+
+    const before = getCurrentSetInfo(state)
+    expect(before.label).toBe('BA1')
+    expect(before.currentPlayer?.id).toBe(getCurrentPlayer(state)!.id)
+    expect(before.players.find(entry => entry.status === 'current')?.player.id).toBe(before.currentPlayer?.id)
+    expect(before.remainingCount).toBe(before.totalCount - 1)
+
+    state = reducer({ ...state, seconds: 1 }, { type: 'TICK' })
+    const after = getCurrentSetInfo(state)
+    expect(after.label).toBe('BA1')
+    expect(after.unsoldCount).toBe(1)
+    expect(after.players.find(entry => entry.status === 'unsold')?.player.id).toBe(before.currentPlayer?.id)
+    expect(after.remainingCount).toBe(after.totalCount - 1)
+  })
+
+  it('lets the host change the bidding clock mid-lot, including custom seconds', () => {
+    const player = players.find(candidate => candidate.id === 'p2')!
+    const state = { ...twoPlayerLiveState(player), seconds: 5 }
+
+    const guestAttempt = reducer(state, { type: 'CONFIGURE_CLOCK', actorId: 'guest-1', settings: CLOCK_PRESETS.relaxed })
+    expect(guestAttempt.clockSettings.preset).toBe('standard')
+
+    const relaxed = reducer(state, { type: 'CONFIGURE_CLOCK', actorId: 'host-1', settings: CLOCK_PRESETS.relaxed })
+    expect(relaxed.phase).toBe('live')
+    expect(relaxed.clockSettings).toEqual({ preset: 'relaxed', openSeconds: 16, bidSeconds: 12 })
+    expect(relaxed.maxSeconds).toBe(16)
+    expect(relaxed.seconds).toBe(9)
+
+    const afterBid = reducer(relaxed, { type: 'BID', actorId: 'host-1' })
+    expect(afterBid.seconds).toBe(12)
+    expect(afterBid.maxSeconds).toBe(12)
+
+    const custom = reducer(state, {
+      type: 'CONFIGURE_CLOCK',
+      actorId: 'host-1',
+      settings: { preset: 'standard', openSeconds: 20, bidSeconds: 15 },
+    })
+    expect(custom.clockSettings.openSeconds).toBe(20)
+    expect(custom.clockSettings.bidSeconds).toBe(15)
+    expect(custom.seconds).toBe(13)
+  })
+
+  it('lets the host update purses mid-auction without refunding money already spent', () => {
+    const player = players.find(candidate => candidate.id === 'p2')!
+    let state = twoPlayerLiveState(player)
+    state = reducer(state, { type: 'BID', actorId: 'host-1' })
+    state = reducer(state, { type: 'PASS', actorId: 'guest-1' })
+    expect(state.phase).toBe('result')
+    expect(state.teams.find(team => team.id === 'csk')?.remaining).toBe(58)
+
+    const guestAttempt = reducer(state, {
+      type: 'CONFIGURE_PURSE',
+      actorId: 'guest-1',
+      settings: { ...DEFAULT_PURSE_SETTINGS, commonPurse: 150 },
+    })
+    expect(guestAttempt.teams.find(team => team.id === 'csk')?.purse).toBe(60)
+
+    const configured = reducer(state, {
+      type: 'CONFIGURE_PURSE',
+      actorId: 'host-1',
+      settings: { ...DEFAULT_PURSE_SETTINGS, commonPurse: 150 },
+    })
+    expect(configured.phase).toBe('result')
+    expect(configured.teams.find(team => team.id === 'csk')?.purse).toBe(150)
+    expect(configured.teams.find(team => team.id === 'csk')?.remaining).toBe(148)
+    expect(configured.teams.find(team => team.id === 'mi')?.remaining).toBe(150)
+    expect(configured.players).toHaveLength(1)
+  })
+
+  it('re-prices only unstarted retained lots when changed mid-auction', () => {
+    let state = createInitialRoomState({ roomCode: 'LIVE02', hostId: 'host-1', hostName: 'Host', seed: 1234 })
+    state = reducer(state, { type: 'JOIN_PARTICIPANT', participantId: 'guest-1', name: 'Friend' })
+    state = reducer(state, { type: 'SELECT_TEAM', participantId: 'host-1', teamId: 'csk' })
+    state = reducer(state, { type: 'SELECT_TEAM', participantId: 'guest-1', teamId: 'mi' })
+    state = reducer(state, { type: 'START', actorId: 'host-1' })
+
+    const retainedId = IPL_2027.retainedPlayers[0]!.id
+    const currentBefore = state.players[state.lotIndex]!
+    const configured = reducer(state, {
+      type: 'CONFIGURE_RETAINED_PRICES',
+      actorId: 'host-1',
+      settings: { mode: 'manual', defaultPrice: 0.75, prices: { [retainedId]: 1.75 } },
+    })
+
+    expect(configured.phase).toBe('live')
+    expect(configured.lotIndex).toBe(state.lotIndex)
+    expect(configured.players.find(player => player.id === currentBefore.id)?.basePrice).toBe(currentBefore.basePrice)
+    expect(configured.players.find(player => player.id === retainedId)?.basePrice).toBe(1.75)
+  })
+
+  it('rebuilds only unstarted lots when pool size changes mid-auction', () => {
+    let state = createInitialRoomState({ roomCode: 'LIVE03', hostId: 'host-1', hostName: 'Host', seed: 1234 })
+    state = reducer(state, { type: 'SELECT_TEAM', participantId: 'host-1', teamId: 'csk' })
+    state = reducer(state, { type: 'START', actorId: 'host-1' })
+    expect(state.players).toHaveLength(466)
+    const currentId = state.players[state.lotIndex]!.id
+
+    const configured = reducer(state, {
+      type: 'CONFIGURE_PURSE',
+      actorId: 'host-1',
+      settings: { ...state.purseSettings, auctionLength: 'quick' },
+    })
+    expect(configured.phase).toBe('live')
+    expect(configured.players).toHaveLength(100)
+    expect(configured.lotIndex).toBe(0)
+    expect(configured.players[0]?.id).toBe(currentId)
+  })
+
+  it('resets to the lobby when the host switches mode mid-auction', () => {
+    const player = players.find(candidate => candidate.id === 'p2')!
+    const state = twoPlayerLiveState(player)
+
+    const guestAttempt = reducer(state, { type: 'SET_MODE', actorId: 'guest-1', mode: 'mini-2027' })
+    expect(guestAttempt.phase).toBe('live')
+
+    const switched = reducer(state, { type: 'SET_MODE', actorId: 'host-1', mode: 'mini-2027' })
+    expect(switched.mode).toBe('mini-2027')
+    expect(switched.phase).toBe('lobby')
+    expect(switched.players).toHaveLength(282)
+  })
+
+  it('lets a late participant claim an open franchise mid-auction but not while leading a lot', () => {
+    const player = players.find(candidate => candidate.id === 'p2')!
+    let state = twoPlayerLiveState(player)
+    state = reducer(state, { type: 'JOIN_PARTICIPANT', participantId: 'late-1', name: 'Late' })
+    state = reducer(state, { type: 'SELECT_TEAM', participantId: 'late-1', teamId: 'rcb' })
+    expect(state.participants.find(p => p.id === 'late-1')?.teamId).toBe('rcb')
+    expect(state.phase).toBe('live')
+
+    state = reducer(state, { type: 'BID', actorId: 'host-1' })
+    expect(state.leaderId).toBe('csk')
+    const releaseAttempt = reducer(state, { type: 'SELECT_TEAM', participantId: 'host-1', teamId: null })
+    expect(releaseAttempt.participants.find(p => p.id === 'host-1')?.teamId).toBe('csk')
+  })
+})
+
+describe('upcoming tab in the auction room', () => {
+  const auctionRoom = readFileSync(fileURLToPath(new URL('../src/components/AuctionRoom.tsx', import.meta.url)), 'utf8')
+
+  it('offers an Upcoming tab beside Stage/Teams/Feed instead of a strip below the stage', () => {
+    expect(auctionRoom).toContain("setMobileTab('upcoming')")
+    expect(auctionRoom).toContain('Upcoming ({currentSetInfo.remainingCount})')
+    expect(auctionRoom).toContain('upcoming-column')
+    expect(auctionRoom).not.toContain('<CurrentSetStrip state={state} />')
+    // Current set + auction sets live only in the upcoming column, not the stage rail.
+    expect(auctionRoom.split('<CurrentSetRailSection state={state} />')).toHaveLength(2)
+    expect(auctionRoom.split('<AuctionSetsRailSection state={state} />')).toHaveLength(2)
   })
 })
 

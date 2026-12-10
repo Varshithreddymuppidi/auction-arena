@@ -43,39 +43,79 @@ function randomIndex(seed: number, size: number): { index: number; seed: number 
   return { index: (draw.seed - 1) % size, seed: draw.seed }
 }
 
-function shuffle<T>(items: T[], seed: number): { items: T[]; seed: number } {
-  const shuffled = [...items]
-  let nextSeed = seed
-  for (let i = shuffled.length - 1; i > 0; i -= 1) {
-    const draw = randomIndex(nextSeed, i + 1)
-    nextSeed = draw.seed
-    const j = draw.index
-    ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
+export function getPlayerPhaseLabel(player: Player): string {
+  switch (player.category) {
+    case 'Capped Indian':
+      return 'Capped Indian'
+    case 'Capped Overseas':
+      return 'Capped Overseas'
+    case 'Uncapped Indian':
+    case 'Uncapped Overseas':
+      return 'Uncapped'
+    case 'Retained squad':
+      return 'Retained squad'
+    default:
+      return player.category
   }
-  return { items: shuffled, seed: nextSeed }
+}
+
+export function getPlayerSetLabel(player: Player): string {
+  const rawSet = player.set?.trim()
+  if (rawSet) {
+    // Official codes look like BA1 / UFA2. A couple of source rows append a
+    // player name (e.g. "SP1 Allah Mohammad") — normalize back to the code.
+    const code = rawSet.match(/^[A-Za-z]+\d+/)?.[0]
+    return code ? code.toUpperCase() : rawSet
+  }
+  if (
+    player.category === 'Retained squad' ||
+    player.basePriceSource === 'custom-retained-start' ||
+    player.basePriceSource === 'retained-contract'
+  ) {
+    return 'Retained squad'
+  }
+  return getPlayerPhaseLabel(player)
 }
 
 function orderPool(playerPool: Player[], seed: number): { items: Player[]; seed: number } {
-  let nextSeed = seed
-  const marquee = shuffle(playerPool.filter(player => (player.rating ?? 0) >= 93), nextSeed)
-  nextSeed = marquee.seed
-  const ordered = [...marquee.items]
-  const categories: Player['category'][] = ['Capped Indian', 'Capped Overseas', 'Uncapped Indian', 'Uncapped Overseas']
-  const roles: Player['role'][] = ['Batter', 'WK-Batter', 'All-rounder', 'Bowler']
-  for (const category of categories) {
-    for (const role of roles) {
-      const group = shuffle(
-        playerPool.filter(player => (player.rating ?? 0) < 93 && player.category === category && player.role === role),
-        nextSeed,
-      )
-      nextSeed = group.seed
-      ordered.push(...group.items)
-    }
+  // Sets run in official list order (first appearance in the pool), each set
+  // appended as one contiguous block. Players keep pool order inside the set;
+  // the actual draw happens during the auction (see drawFromCurrentSet), so
+  // teams can see the current set's roster without the draw order being known.
+  const groups = new Map<string, Player[]>()
+  for (const player of playerPool) {
+    const label = getPlayerSetLabel(player)
+    const group = groups.get(label)
+    if (group) group.push(player)
+    else groups.set(label, [player])
   }
-  const retained = shuffle(playerPool.filter(player => player.category === 'Retained squad'), nextSeed)
-  nextSeed = retained.seed
-  ordered.push(...retained.items)
-  return { items: ordered, seed: nextSeed }
+  return { items: [...groups.values()].flat(), seed }
+}
+
+/**
+ * Draws the lot at `index` randomly from the still-unstarted players of the
+ * set that `index` belongs to, by swapping the drawn player into place.
+ * Uses the room seed (advanced on every draw) so the reducer stays pure.
+ */
+function drawFromCurrentSet(
+  players: Player[],
+  index: number,
+  seed: number,
+): { players: Player[]; seed: number } {
+  if (index < 0 || index >= players.length) return { players, seed }
+  const label = getPlayerSetLabel(players[index]!)
+  let end = index + 1
+  while (end < players.length && getPlayerSetLabel(players[end]!) === label) end += 1
+  if (end - index <= 1) return { players, seed }
+
+  const draw = randomIndex(seed, end - index)
+  const pick = index + draw.index
+  if (pick === index) return { players, seed: draw.seed }
+  const drawn = [...players]
+  const picked = drawn[pick]!
+  drawn[pick] = drawn[index]!
+  drawn[index] = picked
+  return { players: drawn, seed: draw.seed }
 }
 
 function scratchPlayerPool(retainedPrices: RetainedPriceSettings, length: AuctionLength): Player[] {
@@ -143,6 +183,205 @@ export function bidReserve(team: Team): number {
 
 export function getMaxBid(team: Team): number {
   return Math.max(0, roundMoney(team.remaining - bidReserve(team)))
+}
+
+function upcomingStartIndex(s: RoomState): number {
+  if (s.phase === 'live' || s.phase === 'paused') return Math.max(0, s.lotIndex + 1)
+  return Math.max(0, s.lotIndex)
+}
+
+export type UpcomingPlayer = { player: Player; lotNumber: number; index: number }
+
+export function getUpcomingPlayers(s: RoomState, limit?: number): UpcomingPlayer[] {
+  const start = upcomingStartIndex(s)
+  const end = limit === undefined ? s.players.length : Math.min(s.players.length, start + Math.max(0, limit))
+  return s.players.slice(start, end).map((player, offset) => ({
+    player,
+    index: start + offset,
+    lotNumber: start + offset + 1,
+  }))
+}
+
+export type NextSetInfo = {
+  /** Normalised set code of the next lot (e.g. "BA1", "Retained squad"). */
+  label: string | null
+  phaseLabel: string | null
+  setLabel: string | null
+  players: UpcomingPlayer[]
+  remainingCount: number
+  following: { label: string; phaseLabel: string; setLabel: string; count: number; firstPlayer: Player } | null
+}
+
+export function getNextSetPlayers(s: RoomState): NextSetInfo {
+  const upcoming = getUpcomingPlayers(s)
+  const first = upcoming[0]
+  if (!first) return { label: null, phaseLabel: null, setLabel: null, players: [], remainingCount: 0, following: null }
+
+  const label = getPlayerSetLabel(first.player)
+  const phaseLabel = getPlayerPhaseLabel(first.player)
+  const players: UpcomingPlayer[] = []
+  for (const entry of upcoming) {
+    if (getPlayerSetLabel(entry.player) !== label) break
+    players.push(entry)
+  }
+
+  const followingEntry = upcoming[players.length]
+  let following: NextSetInfo['following'] = null
+  if (followingEntry) {
+    const followingLabel = getPlayerSetLabel(followingEntry.player)
+    let count = 0
+    for (const entry of upcoming.slice(players.length)) {
+      if (getPlayerSetLabel(entry.player) !== followingLabel) break
+      count += 1
+    }
+    following = {
+      label: followingLabel,
+      phaseLabel: getPlayerPhaseLabel(followingEntry.player),
+      setLabel: followingLabel,
+      count,
+      firstPlayer: followingEntry.player,
+    }
+  }
+
+  return {
+    label,
+    phaseLabel,
+    setLabel: label,
+    players,
+    remainingCount: players.length,
+    following,
+  }
+}
+
+export type AuctionSetInfo = {
+  label: string
+  phaseLabel: string
+  phaseLabels: string[]
+  count: number
+  /** 1-based lot range in the current queue. */
+  startLot: number
+  endLot: number
+}
+
+/** Every set in this room's pool, in auction order, with its lot range. */
+export function getAuctionSets(s: RoomState): AuctionSetInfo[] {
+  const byLabel = new Map<string, AuctionSetInfo>()
+  s.players.forEach((player, index) => {
+    const label = getPlayerSetLabel(player)
+    const phase = getPlayerPhaseLabel(player)
+    let set = byLabel.get(label)
+    if (!set) {
+      set = { label, phaseLabel: phase, phaseLabels: [phase], count: 0, startLot: index + 1, endLot: index + 1 }
+      byLabel.set(label, set)
+    }
+    set.count += 1
+    set.endLot = index + 1
+    if (!set.phaseLabels.includes(phase)) {
+      set.phaseLabels.push(phase)
+      set.phaseLabel = set.phaseLabels.join(' · ')
+    }
+  })
+  return [...byLabel.values()]
+}
+
+export type CurrentSetPlayerStatus = 'current' | 'sold' | 'unsold' | 'remaining'
+
+export type CurrentSetInfo = {
+  label: string | null
+  phaseLabel: string | null
+  phaseLabels: string[]
+  totalCount: number
+  /** Players in this set not yet auctioned (excludes the current lot). */
+  remainingCount: number
+  soldCount: number
+  unsoldCount: number
+  currentPlayer: Player | null
+  players: { player: Player; index: number; status: CurrentSetPlayerStatus; price?: number }[]
+}
+
+/**
+ * The set currently being auctioned: every member of that set (in queue
+ * order) with its status. Teams can use this to see exactly which players
+ * are in the current set; the next draw among `remaining` players is random.
+ */
+export function getCurrentSetInfo(s: RoomState): CurrentSetInfo {
+  const empty: CurrentSetInfo = {
+    label: null,
+    phaseLabel: null,
+    phaseLabels: [],
+    totalCount: 0,
+    remainingCount: 0,
+    soldCount: 0,
+    unsoldCount: 0,
+    currentPlayer: null,
+    players: [],
+  }
+  if (!s.players.length) return empty
+
+  const anchorRaw =
+    s.phase === 'live' || s.phase === 'paused'
+      ? s.lotIndex
+      : s.phase === 'result'
+        ? Math.max(0, s.lotIndex - 1)
+        : s.phase === 'complete'
+          ? Math.min(s.lotIndex, s.players.length - 1)
+          : 0
+  const anchor = Math.max(0, Math.min(anchorRaw, s.players.length - 1))
+  const label = getPlayerSetLabel(s.players[anchor]!)
+
+  let start = anchor
+  while (start > 0 && getPlayerSetLabel(s.players[start - 1]!) === label) start -= 1
+  let end = anchor + 1
+  while (end < s.players.length && getPlayerSetLabel(s.players[end]!) === label) end += 1
+
+  const players = s.players.slice(start, end).map((player, offset) => {
+    const index = start + offset
+    if (index < s.results.length) {
+      const result = s.results[index]!
+      return {
+        player,
+        index,
+        status: (result.soldTo ? 'sold' : 'unsold') as CurrentSetPlayerStatus,
+        price: result.price,
+      }
+    }
+    if ((s.phase === 'live' || s.phase === 'paused') && index === s.lotIndex) {
+      return { player, index, status: 'current' as const }
+    }
+    return { player, index, status: 'remaining' as const }
+  })
+
+  const phaseLabels = [...new Set(players.map(entry => getPlayerPhaseLabel(entry.player)))]
+  return {
+    label,
+    phaseLabel: phaseLabels.join(' · '),
+    phaseLabels,
+    totalCount: players.length,
+    remainingCount: players.filter(entry => entry.status === 'remaining').length,
+    soldCount: players.filter(entry => entry.status === 'sold').length,
+    unsoldCount: players.filter(entry => entry.status === 'unsold').length,
+    currentPlayer:
+      s.phase === 'live' || s.phase === 'paused' ? (s.players[s.lotIndex] ?? null) : null,
+    players,
+  }
+}
+
+const clampClockSeconds = (value: number | undefined, fallback: number) =>
+  Number.isFinite(value) ? Math.max(3, Math.min(60, Math.round(value as number))) : fallback
+
+function normalizedClockSettings(settings: ClockSettings): ClockSettings {
+  const preset = CLOCK_PRESETS[settings.preset] ?? CLOCK_PRESETS.standard
+  const presetName = settings.preset in CLOCK_PRESETS ? settings.preset : 'standard'
+  return {
+    preset: presetName,
+    openSeconds: clampClockSeconds(settings.openSeconds, preset.openSeconds),
+    bidSeconds: clampClockSeconds(settings.bidSeconds, preset.bidSeconds),
+  }
+}
+
+function clockLimitFor(settings: ClockSettings, inBidding: boolean, secondChanceStarted: boolean): number {
+  const base = inBidding ? settings.bidSeconds : settings.openSeconds
+  return Math.max(1, secondChanceStarted ? Math.ceil(base / 2) : base)
 }
 
 
@@ -264,7 +503,7 @@ function nextLot(s: RoomState, soldTo: string | null, price: number, now = Date.
         team.id === soldTo
           ? {
               ...team,
-              remaining: roundMoney(team.remaining - finalPrice),
+              remaining: Math.max(0, roundMoney(team.remaining - finalPrice)),
               players: [...team.players, { ...player, purchasePrice: finalPrice }],
             }
           : team,
@@ -341,7 +580,7 @@ function resetToLobby(s: RoomState, mode: AuctionMode, now: number, systemText?:
     mode === 'scratch'
       ? scratchPlayerPool(s.retainedPriceSettings, s.purseSettings.auctionLength ?? 'full')
       : getModePlayers(mode, s.retainedPriceSettings)
-  const ordered = orderPool(selectedPool, DEFAULT_SEED)
+  const ordered = orderPool(selectedPool, ((Math.floor(now / 1000) ^ DEFAULT_SEED) >>> 0) || DEFAULT_SEED)
   const messages = systemText
     ? appendMessage(s.messages, { type: 'system', text: systemText }, now)
     : s.messages
@@ -407,16 +646,22 @@ export function reducer(s: RoomState, action: Action): RoomState {
       }
 
     case 'SELECT_TEAM': {
-      if (s.phase !== 'lobby') return s
+      if (s.phase === 'complete') return s
       const participant = s.participants.find(p => p.id === action.participantId)
       if (!participant) return s
+      const teamInPlay = participant.teamId
+      const isLeadingCurrentLot =
+        teamInPlay !== null &&
+        (s.phase === 'live' || s.phase === 'paused') &&
+        s.leaderId === teamInPlay
       if (action.teamId === null) {
-        if (!participant.teamId) return s
+        if (!participant.teamId || isLeadingCurrentLot) return s
         return {
           ...s,
           participants: s.participants.map(p => (p.id === action.participantId ? { ...p, teamId: null } : p)),
         }
       }
+      if (isLeadingCurrentLot) return s
       if (!s.teams.some(t => t.id === action.teamId)) return s
       const takenByOther = s.participants.some(p => p.id !== action.participantId && p.teamId === action.teamId)
       if (takenByOther) return s
@@ -435,7 +680,7 @@ export function reducer(s: RoomState, action: Action): RoomState {
     }
 
     case 'SET_MODE': {
-      if (action.actorId !== s.hostId || s.phase !== 'lobby') return s
+      if (action.actorId !== s.hostId || action.mode === s.mode) return s
       return resetToLobby(
         s,
         action.mode,
@@ -445,7 +690,7 @@ export function reducer(s: RoomState, action: Action): RoomState {
     }
 
     case 'CONFIGURE_PURSE': {
-      if (action.actorId !== s.hostId || s.phase !== 'lobby' || s.mode !== 'scratch') return s
+      if (action.actorId !== s.hostId || s.mode !== 'scratch') return s
       const clampPurse = (amount: number) =>
         Number.isFinite(amount) ? roundMoney(Math.max(100, Math.min(180, amount))) : DEFAULT_PURSE_SETTINGS.commonPurse
       const enteringIndividual = s.purseSettings.mode === 'common' && action.settings.mode === 'individual'
@@ -468,24 +713,72 @@ export function reducer(s: RoomState, action: Action): RoomState {
             ? action.settings.auctionLength
             : 'full',
       }
+      const isLobby = s.phase === 'lobby'
       const teams = s.teams.map(team => {
         const purse = settings.mode === 'common' ? settings.commonPurse : settings.teamPurses[team.id]
-        return { ...team, purse, remaining: purse }
+        if (isLobby) return { ...team, purse, remaining: purse }
+        // Mid-auction: money already spent stays spent; only the unspent balance moves.
+        const spent = roundMoney(team.purse - team.remaining)
+        return { ...team, purse, remaining: roundMoney(Math.max(0, purse - spent)) }
       })
       const lengthChanged = settings.auctionLength !== s.purseSettings.auctionLength
-      const pool = lengthChanged
-        ? orderPool(scratchPlayerPool(s.retainedPriceSettings, settings.auctionLength), DEFAULT_SEED)
-        : null
+      let players = s.players
+      let seed = s.seed
+      if (lengthChanged && isLobby) {
+        const pool = orderPool(scratchPlayerPool(s.retainedPriceSettings, settings.auctionLength), DEFAULT_SEED)
+        players = pool.items
+        seed = pool.seed
+      } else if (lengthChanged) {
+        // Mid-auction: keep every lot that has started (and the current lot) intact;
+        // rebuild only the lots that have not started yet.
+        const preservedCount =
+          s.phase === 'live' || s.phase === 'paused' ? s.lotIndex + 1 : s.lotIndex
+        const preserved = s.players.slice(0, preservedCount)
+        const existingFuture = s.players.slice(preservedCount)
+        const fresh = orderPool(scratchPlayerPool(s.retainedPriceSettings, settings.auctionLength), DEFAULT_SEED)
+        const maxFuture = Math.max(0, fresh.items.length - preserved.length)
+        let future: Player[]
+        if (existingFuture.length >= maxFuture) {
+          future = existingFuture.slice(0, maxFuture)
+        } else {
+          const seen = new Set([
+            ...preserved.map(player => player.id),
+            ...existingFuture.map(player => player.id),
+            ...s.results.map(result => result.player.id),
+            ...s.unsoldPlayers.map(player => player.id),
+          ])
+          const additions = fresh.items
+            .filter(player => !seen.has(player.id))
+            .slice(0, maxFuture - existingFuture.length)
+          future = [...existingFuture, ...additions]
+        }
+        players = [...preserved, ...future]
+        seed = fresh.seed
+      }
       return {
         ...s,
         purseSettings: settings,
         teams,
-        ...(pool ? { players: pool.items, seed: pool.seed, lotIndex: 0 } : {}),
+        players,
+        seed,
+        ...(isLobby && lengthChanged ? { lotIndex: 0 } : {}),
+        ...(isLobby
+          ? {}
+          : {
+              messages: appendMessage(
+                s.messages,
+                {
+                  type: 'system',
+                  text: `Host updated purses${lengthChanged ? ` and pool size (${players.length} lots)` : ''}`,
+                },
+                now,
+              ),
+            }),
       }
     }
 
     case 'CONFIGURE_RETAINED_PRICES': {
-      if (action.actorId !== s.hostId || s.phase !== 'lobby' || s.mode !== 'scratch') return s
+      if (action.actorId !== s.hostId || s.mode !== 'scratch') return s
       const clampPrice = (price: number) =>
         Number.isFinite(price)
           ? roundMoney(Math.max(RETAINED_PRICE_FLOOR, Math.min(2, price)))
@@ -495,34 +788,79 @@ export function reducer(s: RoomState, action: Action): RoomState {
         defaultPrice: clampPrice(action.settings.defaultPrice),
         prices: Object.fromEntries(Object.entries(action.settings.prices).map(([id, price]) => [id, clampPrice(price)])),
       }
+      if (s.phase === 'lobby') {
+        return {
+          ...s,
+          retainedPriceSettings: settings,
+          players: orderPool(scratchPlayerPool(settings, s.purseSettings.auctionLength), s.seed).items,
+          lotIndex: 0,
+          currentBid: 0,
+          leaderId: null,
+        }
+      }
+      // Mid-auction: re-price only retained lots that have not started yet
+      // (plus unsold retained players waiting for the accelerated round).
+      // The current lot and every completed lot keep their base prices.
+      const retainedPrices = new Map(
+        getModePlayers('scratch', settings)
+          .filter(player => player.category === 'Retained squad')
+          .map(player => [player.id, player.basePrice]),
+      )
+      const start = upcomingStartIndex(s)
+      const withPrice = (player: Player) =>
+        retainedPrices.has(player.id) ? { ...player, basePrice: retainedPrices.get(player.id)! } : player
       return {
         ...s,
         retainedPriceSettings: settings,
-        players: orderPool(scratchPlayerPool(settings, s.purseSettings.auctionLength), s.seed).items,
-        lotIndex: 0,
-        currentBid: 0,
-        leaderId: null,
+        players: s.players.map((player, index) => (index >= start ? withPrice(player) : player)),
+        unsoldPlayers: s.unsoldPlayers.map(withPrice),
+        messages: appendMessage(
+          s.messages,
+          { type: 'system', text: 'Host updated retained starting prices for upcoming lots' },
+          now,
+        ),
       }
     }
 
     case 'CONFIGURE_CLOCK': {
-      if (action.actorId !== s.hostId || s.phase !== 'lobby') return s
-      const preset = CLOCK_PRESETS[action.settings.preset] ?? CLOCK_PRESETS.standard
+      if (action.actorId !== s.hostId) return s
+      const clockSettings = normalizedClockSettings(action.settings)
+      const inBidding = s.currentBid > 0 || s.leaderId !== null
+      const newMax = clockLimitFor(clockSettings, inBidding, s.secondChanceStarted)
+      const oldMax = s.maxSeconds > 0 ? s.maxSeconds : clockLimitFor(s.clockSettings, inBidding, s.secondChanceStarted)
+      const isRunningLot = s.phase === 'live' || s.phase === 'paused'
+      // Mid-lot changes shift the live countdown by the same delta (never below 1s),
+      // so lengthening the clock grants time and shortening it trims time.
+      const seconds = isRunningLot
+        ? Math.max(1, Math.min(newMax, s.seconds + (newMax - oldMax)))
+        : newMax
       return {
         ...s,
-        clockSettings: { ...preset },
-        seconds: preset.openSeconds,
-        maxSeconds: preset.openSeconds,
+        clockSettings,
+        seconds,
+        maxSeconds: newMax,
+        messages: appendMessage(
+          s.messages,
+          {
+            type: 'system',
+            text: `Host changed the bidding clock to ${clockSettings.openSeconds}s open · ${clockSettings.bidSeconds}s per bid`,
+          },
+          now,
+        ),
       }
     }
 
     case 'START': {
       if (action.actorId !== s.hostId || s.phase !== 'lobby') return s
       if (getClaimedTeamIds(s).size === 0) return s
-      const firstPlayer = s.players[0]
+      // Opening lot is drawn randomly from the first set, during the auction.
+      const drawn = drawFromCurrentSet(s.players, 0, s.seed)
+      const firstPlayer = drawn.players[0]
       const openSecs = lotSeconds(s)
       const withAnnouncement: RoomState = {
         ...s,
+        players: drawn.players,
+        seed: drawn.seed,
         phase: 'live',
         seconds: openSecs,
         maxSeconds: openSecs,
@@ -586,8 +924,16 @@ export function reducer(s: RoomState, action: Action): RoomState {
             maxSeconds: Math.ceil(s.clockSettings.openSeconds / 2),
             messages: appendMessage(s.messages, { type: 'system', text: 'Accelerated round: unsold players return' }, now),
           }
-          const nextPlayer = updatedPool[s.lotIndex]
-          return nextPlayer ? { ...nextState, messages: lotOpenMessage(nextState, nextPlayer, now) } : nextState
+          const drawnSecondChance = drawFromCurrentSet(nextState.players, nextState.lotIndex, nextState.seed)
+          const drawnSecondChanceState: RoomState = {
+            ...nextState,
+            players: drawnSecondChance.players,
+            seed: drawnSecondChance.seed,
+          }
+          const nextPlayer = drawnSecondChanceState.players[drawnSecondChanceState.lotIndex]
+          return nextPlayer
+            ? { ...drawnSecondChanceState, messages: lotOpenMessage(drawnSecondChanceState, nextPlayer, now) }
+            : drawnSecondChanceState
         }
         return {
           ...s,
@@ -597,9 +943,13 @@ export function reducer(s: RoomState, action: Action): RoomState {
         }
       }
       const openSecs = lotSeconds(s)
-      const nextPlayer = s.players[s.lotIndex]
+      // This lot is drawn randomly from the remaining players of its set.
+      const drawn = drawFromCurrentSet(s.players, s.lotIndex, s.seed)
+      const nextPlayer = drawn.players[s.lotIndex]
       const nextState: RoomState = {
         ...s,
+        players: drawn.players,
+        seed: drawn.seed,
         phase: 'live',
         announcement: null,
         passedTeamIds: [],
