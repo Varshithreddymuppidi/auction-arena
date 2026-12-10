@@ -14,7 +14,20 @@
   --display: 'Barlow Condensed', system-ui, sans-serif;
   --team-accent: #155b3b;
   --team-secondary: #16181d;
+  --icon-size: 20px;
   color-scheme: light;
+}
+
+@media (max-width: 768px) {
+  :root {
+    --icon-size: 18px;
+  }
+}
+
+@media (max-width: 480px) {
+  :root {
+    --icon-size: 16px;
+  }
 }
 
 :root[data-theme="dark"] {

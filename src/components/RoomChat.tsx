@@ -134,7 +134,7 @@ export function RoomChat({
           onChange={event => setDraft(event.target.value)}
         />
         <button type="submit" disabled={!draft.trim()} aria-label="Send message">
-          <Send size={16} />
+           <Send size={14} />
           <span>Send</span>
         </button>
       </form>

@@ -81,7 +81,7 @@ export function LobbyScreen({
       <header className="lobby-topbar">
         <div className="lobby-brand">
           <span className="brand-mark small">
-            <Gavel size={16} />
+            <Gavel size={14} />
           </span>
           <div>
             <strong>ROOM {state.roomCode}</strong>
@@ -96,11 +96,11 @@ export function LobbyScreen({
             onClick={() => copyText(state.roomCode, 'Room code copied!')}
             aria-label={`Copy room code ${state.roomCode}`}
           >
-            <Copy size={15} />
+            <Copy size={13} />
             <span>{state.roomCode}</span>
           </button>
           <button type="button" className="chip-button primary-chip" onClick={shareInvite}>
-            <Share2 size={15} />
+            <Share2 size={13} />
             <span>Share</span>
           </button>
           <button
@@ -110,24 +110,24 @@ export function LobbyScreen({
             title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
           >
-            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
           </button>
           <button type="button" className="icon-button" onClick={onLeave} title="Leave room" aria-label="Leave room">
-            <LogOut size={16} />
+            <LogOut size={14} />
           </button>
         </div>
       </header>
 
       {copyNote && (
         <div className="toast-banner" role="status">
-          <Check size={15} />
+          <Check size={13} />
           <span>{copyNote}</span>
         </div>
       )}
 
       <section className="participants-strip" aria-label="Managers in room">
         <div className="strip-label">
-          <Users size={15} />
+          <Users size={13} />
           <span>{state.participants.length} online</span>
         </div>
         <div className="participant-pills">
@@ -139,7 +139,7 @@ export function LobbyScreen({
                 className={`participant-pill ${p.id === clientId ? 'is-me' : ''} ${p.connected ? '' : 'offline'}`}
               >
                 <i className={`presence-dot ${p.connected ? 'on' : 'off'}`} aria-hidden="true" />
-                {p.isHost && <Crown size={13} className="host-crown" aria-label="Host" />}
+                {p.isHost && <Crown size={11} className="host-crown" aria-label="Host" />}
                 <b>{p.name}</b>
                 <small>{team ? team.short : 'Picking'}</small>
               </span>
@@ -154,7 +154,7 @@ export function LobbyScreen({
           className={mobileTab === 'teams' ? 'active' : ''}
           onClick={() => setMobileTab('teams')}
         >
-          <Shield size={16} />
+          <Shield size={14} />
           <span>Franchises ({claimedCount}/10)</span>
         </button>
         <button
@@ -162,7 +162,7 @@ export function LobbyScreen({
           className={mobileTab === 'settings' ? 'active' : ''}
           onClick={() => setMobileTab('settings')}
         >
-          <SlidersHorizontal size={16} />
+          <SlidersHorizontal size={14} />
           <span>Settings</span>
         </button>
         <button
@@ -170,7 +170,7 @@ export function LobbyScreen({
           className={mobileTab === 'chat' ? 'active' : ''}
           onClick={() => setMobileTab('chat')}
         >
-          <MessageSquare size={16} />
+          <MessageSquare size={14} />
           <span>Chat ({state.messages.filter(m => m.type === 'chat').length})</span>
         </button>
       </nav>
@@ -299,7 +299,7 @@ export function LobbyScreen({
             disabled={claimedCount === 0}
             onClick={() => send({ type: 'START' })}
           >
-            <Play size={18} fill="currentColor" />
+            <Play size={16} fill="currentColor" />
             <span>Start Auction</span>
           </button>
         ) : (

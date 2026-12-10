@@ -43,7 +43,7 @@ export function EntryScreen({
       <header className="entry-header">
         <div className="brand-lockup">
           <span className="brand-mark">
-            <Gavel size={18} />
+            <Gavel size={14} />
           </span>
           <div>
             <strong>AUCTION ARENA</strong>
@@ -60,7 +60,7 @@ export function EntryScreen({
             aria-pressed={theme === 'dark'}
             title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
           >
-            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
             <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
           </button>
         </div>
@@ -78,15 +78,15 @@ export function EntryScreen({
 
           <ul className="feature-pills" aria-label="Room highlights">
             <li>
-              <Users size={16} />
+              <Users size={14} />
               <span>Human-only franchises (no AI bots)</span>
             </li>
             <li>
-              <Link2 size={16} />
+              <Link2 size={14} />
               <span>Join via 6-character code or link</span>
             </li>
             <li>
-              <ShieldCheck size={16} />
+              <ShieldCheck size={14} />
               <span>Host controls mode, purse & clock</span>
             </li>
           </ul>
@@ -123,7 +123,7 @@ export function EntryScreen({
           <form className="entry-form" onSubmit={handleSubmit}>
             {initialRoomCode && tab === 'join' && (
               <div className="invite-banner">
-                <Trophy size={16} />
+                <Trophy size={14} />
                 <span>
                   Invited to room <strong>{initialRoomCode}</strong>
                 </span>
@@ -183,7 +183,7 @@ export function EntryScreen({
                     ? 'Create Auction Room'
                     : 'Join Auction Room'}
               </span>
-              <ArrowRight size={18} />
+              <ArrowRight size={14} />
             </button>
           </form>
 

@@ -85,7 +85,7 @@ export function SquadPanel({ team, ownerName }: { team: Team; ownerName?: string
           ))
         ) : (
           <div className="empty-squad">
-            <Shield size={18} />
+            <Shield size={14} />
             <span>No players signed yet.</span>
           </div>
         )}

@@ -209,12 +209,12 @@ function AuctionFinalReport({
         <div className="final-report-actions">
           {isHost && (
             <button type="button" className="primary-cta" onClick={onReplay}>
-              <RotateCcw size={16} />
+              <RotateCcw size={14} />
               <span>New Auction (Lobby)</span>
             </button>
           )}
           <button type="button" className="secondary-button" onClick={onLeave}>
-            <LogOut size={16} />
+              <LogOut size={14} />
             <span>Leave Room</span>
           </button>
         </div>
@@ -562,6 +562,7 @@ export function AuctionRoom({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [canBid, canPass, isHost, myTeam, send, state.phase])
 
+  
   const hostSettingsDrawer = hostSettingsOpen ? (
     <>
       <button
@@ -573,7 +574,9 @@ export function AuctionRoom({
       <aside className="host-settings-drawer" aria-label="Auction settings">
         <div className="host-settings-head">
           <div>
-            <span className="eyebrow">{isHost ? 'HOST CONTROLS · LIVE' : 'ROOM SETTINGS · READ-ONLY'}</span>
+            <span className="eyebrow">
+              {isHost ? 'HOST CONTROLS · LIVE' : 'ROOM SETTINGS · READ-ONLY'}
+            </span>
             <h2>Auction Settings</h2>
             <small>
               {isHost
@@ -581,7 +584,11 @@ export function AuctionRoom({
                 : 'These are the current room settings. Only the host can change them.'}
             </small>
           </div>
-          <button type="button" className="overlay-close" onClick={() => setHostSettingsOpen(false)}>
+          <button
+            type="button"
+            className="overlay-close"
+            onClick={() => setHostSettingsOpen(false)}
+          >
             <X size={15} />
             Close
           </button>
@@ -597,31 +604,31 @@ export function AuctionRoom({
         <header className="auction-topbar">
           <div className="topbar-left">
             <span className="brand-mark small">
-              <Gavel size={16} />
+              <Gavel size={14} />
             </span>
             <div className="topbar-room">
               <strong>ROOM {state.roomCode}</strong>
               <small>Auction complete</small>
             </div>
-          </div>
-          <div className="topbar-actions">
-            <button type="button" className="chip-button" onClick={openAllSquads}>
-              <Users size={15} />
-              <span>All Squads</span>
-            </button>
-            <button type="button" className="chip-button" onClick={() => setHostSettingsOpen(true)}>
-              <SlidersHorizontal size={15} />
-              <span>Settings</span>
-            </button>
-            <button
-              type="button"
-              className="icon-button"
-              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              onClick={toggleTheme}
-            >
-              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
+            <div className="topbar-actions">
+              <button type="button" className="chip-button" onClick={openAllSquads}>
+                <Users size={13} />
+                <span>All Squads</span>
+              </button>
+              <button type="button" className="chip-button" onClick={() => setHostSettingsOpen(true)}>
+                <SlidersHorizontal size={13} />
+                <span>Settings</span>
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                onClick={toggleTheme}
+              >
+                {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+              </button>
+            </div>
           </div>
         </header>
         <AuctionFinalReport
@@ -693,7 +700,7 @@ export function AuctionRoom({
             )}
 
             <button type="button" className="icon-chip" onClick={openAllSquads} aria-label="All squads and sold log">
-              <Users size={16} />
+              <Users size={14} />
               <span className="desktop-only">Squads</span>
             </button>
             <button
@@ -703,7 +710,7 @@ export function AuctionRoom({
               aria-label="Auction settings"
               title="Settings — clock, purse, pool and retained prices can be changed during the auction"
             >
-              <SlidersHorizontal size={16} />
+              <SlidersHorizontal size={14} />
               <span className="desktop-only">Settings</span>
             </button>
 
@@ -716,7 +723,7 @@ export function AuctionRoom({
                   aria-label={state.phase === 'paused' ? 'Resume auction' : 'Pause auction'}
                   onClick={() => send({ type: 'TOGGLE_PAUSE' })}
                 >
-                  {state.phase === 'paused' ? <Play size={16} /> : <Pause size={16} />}
+                  {state.phase === 'paused' ? <Play size={14} /> : <Pause size={14} />}
                 </button>
                 <button
                   type="button"
@@ -725,7 +732,7 @@ export function AuctionRoom({
                   aria-label="Reset room to lobby"
                   onClick={() => send({ type: 'RESET' })}
                 >
-                  <RotateCcw size={16} />
+                  <RotateCcw size={14} />
                 </button>
               </>
             )}
@@ -737,10 +744,10 @@ export function AuctionRoom({
               aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
               onClick={toggleTheme}
             >
-              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+              {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
             </button>
             <button type="button" className="icon-button" title="Leave room" aria-label="Leave room" onClick={onLeave}>
-              <LogOut size={16} />
+              <LogOut size={14} />
             </button>
           </div>
         </div>
@@ -780,7 +787,7 @@ export function AuctionRoom({
           className={mobileTab === 'stage' ? 'active' : ''}
           onClick={() => setMobileTab('stage')}
         >
-          <Gavel size={16} />
+          <Gavel size={14} />
           <span>Stage</span>
         </button>
         <button
@@ -788,7 +795,7 @@ export function AuctionRoom({
           className={mobileTab === 'teams' ? 'active' : ''}
           onClick={() => setMobileTab('teams')}
         >
-          <Shield size={16} />
+          <Shield size={14} />
           <span>Teams ({participantByTeam.size})</span>
         </button>
         <button
@@ -797,7 +804,7 @@ export function AuctionRoom({
           onClick={() => setMobileTab('upcoming')}
           aria-label="Upcoming players in current set"
         >
-          <ListOrdered size={16} />
+          <ListOrdered size={14} />
           <span>Upcoming ({currentSetInfo.remainingCount})</span>
         </button>
         <button
@@ -805,7 +812,7 @@ export function AuctionRoom({
           className={mobileTab === 'feed' ? 'active' : ''}
           onClick={() => setMobileTab('feed')}
         >
-          <MessageSquare size={16} />
+          <MessageSquare size={14} />
           <span>Feed & Sales</span>
         </button>
       </nav>
@@ -942,7 +949,7 @@ export function AuctionRoom({
 
               {state.phase === 'paused' && (
                 <div className="stage-banner paused-banner" role="status">
-                  <Pause size={16} />
+                  <Pause size={14} />
                   <span>
                     Auction paused by {host?.name ?? 'host'}
                     {isHost ? ' — tap Play in the top bar to resume.' : '.'}
@@ -952,7 +959,7 @@ export function AuctionRoom({
 
               {state.phase === 'result' && lastResult && (
                 <div className={`stage-banner ${lastResult.soldTo ? 'sold-banner' : 'unsold-banner'}`} role="status">
-                  <Gavel size={18} />
+                  <Gavel size={14} />
                   <span>
                     {lastResult.soldTo && resultTeam
                       ? `SOLD to ${resultTeam.short} for ${moneyExact(lastResult.price)}`
@@ -1022,7 +1029,7 @@ export function AuctionRoom({
                       disabled={!canPass}
                       onClick={() => send({ type: 'PASS' })}
                     >
-                      <ArrowDownRight size={18} />
+                      <ArrowDownRight size={16} />
                       <span>{myPassed ? 'Passed' : 'Pass'}</span>
                     </button>
                   </div>
