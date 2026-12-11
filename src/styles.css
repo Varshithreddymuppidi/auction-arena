@@ -679,10 +679,18 @@ a:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: 0;
   gap: 6px;
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+.mobile-section-tabs button svg {
+  display: block;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
 }
 
 .mobile-section-tabs button.active {
@@ -3425,8 +3433,10 @@ a:focus-visible {
   }
 
   .mobile-section-tabs button svg {
-    width: 16px;
-    height: 16px;
+    display: block;
+    flex: 0 0 18px;
+    width: 18px;
+    height: 18px;
   }
 
   .auction-mobile-tabs button {
@@ -3461,6 +3471,7 @@ a:focus-visible {
     flex-wrap: wrap;
     justify-content: flex-end;
     margin-left: auto;
+    max-width: 100%;
   }
 
   .icon-button,
@@ -3468,19 +3479,66 @@ a:focus-visible {
     min-width: 44px;
     min-height: 44px;
     padding: 0 9px;
+    display: inline-flex;
+    align-items: center;
     justify-content: center;
   }
 
   .icon-button svg,
   .icon-chip svg,
-  .room-pill svg {
-    width: 17px;
-    height: 17px;
+  .room-pill svg,
+  .lobby-share-actions button svg {
+    display: block;
+    flex: 0 0 20px;
+    width: 20px;
+    height: 20px;
+  }
+
+  .icon-button {
+    width: 44px;
+    padding: 0;
+  }
+
+  .icon-button svg {
+    flex: 0 0 20px;
+  }
+
+  .topbar-actions > .icon-button[aria-label="Leave room"] {
+    width: auto;
+    min-width: 76px;
+    padding: 0 8px;
+    gap: 6px;
+  }
+
+  .topbar-actions > .icon-button[aria-label="Leave room"]::after {
+    content: 'Leave';
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
   }
 
   .room-pill {
     min-height: 44px;
     padding: 0 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    white-space: nowrap;
+  }
+
+  .icon-chip,
+  .lobby-share-actions .chip-button,
+  .topbar-actions .chip-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    white-space: nowrap;
+  }
+
+  .lobby-share-actions .icon-button {
+    flex: 0 0 44px;
   }
 
   .auction-layout {
