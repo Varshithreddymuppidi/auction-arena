@@ -126,6 +126,7 @@ export type RoomState = {
 export type Action =
   | { type: 'JOIN_PARTICIPANT'; participantId: string; name: string; now?: number }
   | { type: 'SET_PARTICIPANT_CONNECTED'; participantId: string; connected: boolean }
+  | { type: 'SET_PARTICIPANT_NAME'; participantId: string; name: string }
   | { type: 'SELECT_TEAM'; participantId: string; teamId: string | null; now?: number }
   | { type: 'SET_MODE'; actorId: string; mode: AuctionMode; now?: number }
   | { type: 'CONFIGURE_PURSE'; actorId: string; settings: PurseSettings }
@@ -143,7 +144,9 @@ export type Action =
 
 export type ClientMessage =
   | { type: 'CREATE_ROOM'; clientId: string; name: string }
-  | { type: 'JOIN_ROOM'; roomCode: string; clientId: string; name: string }
+  | { type: 'JOIN_ROOM'; roomCode: string; clientId: string; name: string; credential?: string }
+  | { type: 'SET_NAME'; name: string }
+  | { type: 'LEAVE_ROOM' }
   | { type: 'SELECT_TEAM'; teamId: string | null }
   | { type: 'SET_MODE'; mode: AuctionMode }
   | { type: 'CONFIGURE_PURSE'; settings: PurseSettings }
@@ -158,6 +161,7 @@ export type ClientMessage =
   | { type: 'PING' }
 
 export type ServerMessage =
+  | { type: 'PRIVATE_CREDENTIAL'; roomCode: string; participantId: string; role: 'host' | 'participant'; credential: string }
   | { type: 'ROOM_STATE'; state: RoomState }
   | { type: 'ERROR'; code: string; message: string }
   | { type: 'PONG' }

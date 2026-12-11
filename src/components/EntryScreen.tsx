@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Gavel, Link2, Moon, ShieldCheck, Sun, Trophy, Users } from 'lucide-react'
 import type { ConnectionStatus } from '../hooks/useMultiplayerRoom.ts'
 import { useTheme } from '../hooks/useTheme.ts'
@@ -25,18 +25,39 @@ export function EntryScreen({
   const [tab, setTab] = useState<'create' | 'join'>(initialRoomCode ? 'join' : 'create')
   const [name, setName] = useState(savedName)
   const [roomCode, setRoomCode] = useState(initialRoomCode)
+  const [validationError, setValidationError] = useState<string | null>(null)
+  const submitting = useRef(false)
   const busy = status === 'connecting' || status === 'reconnecting'
   const { theme, toggleTheme } = useTheme()
 
+  useEffect(() => {
+    if (!busy) submitting.current = false
+  }, [busy])
+
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
-    if (busy) return
+    if (busy || submitting.current) return
     if (tab === 'create') {
-      onCreateRoom(name.trim() || 'Host')
+      const cleanName = name.trim()
+      if (!cleanName) {
+        setValidationError('Enter a host display name to create the room.')
+        return
+      }
+      setValidationError(null)
+      submitting.current = true
+      onCreateRoom(cleanName)
     } else {
+      if (roomCode.trim().length !== 6) {
+        setValidationError('Enter the 6-character room code to continue.')
+        return
+      }
+      setValidationError(null)
+      submitting.current = true
       onJoinRoom(roomCode, name.trim() || 'Manager')
     }
   }
+
+  const visibleError = validationError ?? error
 
   return (
     <main className="entry-screen">
@@ -101,6 +122,7 @@ export function EntryScreen({
               className={tab === 'create' ? 'active' : ''}
               onClick={() => {
                 setTab('create')
+                setValidationError(null)
                 onClearError()
               }}
             >
@@ -113,6 +135,7 @@ export function EntryScreen({
               className={tab === 'join' ? 'active' : ''}
               onClick={() => {
                 setTab('join')
+                setValidationError(null)
                 onClearError()
               }}
             >
@@ -121,6 +144,11 @@ export function EntryScreen({
           </div>
 
           <form className="entry-form" onSubmit={handleSubmit}>
+            <div className="entry-flow-heading">
+              <span className="eyebrow">{tab === 'create' ? 'HOST SETUP · STEP 1' : 'PLAYER JOIN · STEP 1'}</span>
+              <strong>{tab === 'create' ? 'Create your control room' : 'Connect to a room'}</strong>
+              <small>{tab === 'create' ? 'Your room will be ready for franchise selection and settings.' : 'Enter the room code to connect securely. You’ll add your display name next.'}</small>
+            </div>
             {initialRoomCode && tab === 'join' && (
               <div className="invite-banner">
                 <Trophy size={14} />
@@ -130,32 +158,18 @@ export function EntryScreen({
               </div>
             )}
 
-            <label className="field-group">
-              <span>Your display name</span>
-              <input
-                type="text"
-                maxLength={24}
-                placeholder={tab === 'create' ? 'e.g. Varshith (Host)' : 'e.g. Arjun'}
-                value={name}
-                onChange={event => {
-                  setName(event.target.value)
-                  if (error) onClearError()
-                }}
-                autoComplete="nickname"
-              />
-            </label>
-
             {tab === 'join' && (
               <label className="field-group">
                 <span>Room code</span>
                 <input
                   type="text"
-                  maxLength={8}
+                  maxLength={6}
                   placeholder="Enter 6-character code"
                   value={roomCode}
                   className="code-input"
                   onChange={event => {
                     setRoomCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+                    setValidationError(null)
                     if (error) onClearError()
                   }}
                   autoCapitalize="characters"
@@ -165,23 +179,42 @@ export function EntryScreen({
               </label>
             )}
 
-            {error && (
+            {tab === 'create' && (
+              <label className="field-group">
+                <span>{tab === 'create' ? 'Host display name' : 'Player display name'}</span>
+                <input
+                  type="text"
+                  maxLength={24}
+                  placeholder={tab === 'create' ? 'e.g. Varshith' : 'e.g. Arjun'}
+                  value={name}
+                  onChange={event => {
+                    setName(event.target.value)
+                    setValidationError(null)
+                    if (error) onClearError()
+                  }}
+                  autoComplete="nickname"
+                  autoFocus
+                />
+              </label>
+            )}
+
+            {visibleError && (
               <div className="form-error" role="alert">
-                {error}
+                {visibleError}
               </div>
             )}
 
             <button
               type="submit"
               className="primary-cta"
-              disabled={busy || (tab === 'join' && roomCode.trim().length < 4)}
+              disabled={busy || (tab === 'join' && roomCode.trim().length === 0)}
             >
               <span>
                 {busy
                   ? 'Connecting…'
                   : tab === 'create'
                     ? 'Create Auction Room'
-                    : 'Join Auction Room'}
+                    : 'Connect to Auction Room'}
               </span>
               <ArrowRight size={14} />
             </button>
@@ -189,8 +222,8 @@ export function EntryScreen({
 
           <p className="entry-card-note">
             {tab === 'create'
-              ? 'You will be the room host and can customize the rules before inviting friends.'
-              : 'Ask your host for the 6-character room code or tap their shared invite link.'}
+              ? 'You will choose a franchise, configure the auction, and invite players.'
+              : 'After connecting, enter your display name and select an available franchise.'}
           </p>
         </section>
       </section>

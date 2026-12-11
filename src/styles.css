@@ -1290,6 +1290,530 @@ a:focus-visible {
   color: var(--muted);
 }
 
+/* Layered pre-auction host/player journeys */
+.entry-flow-heading {
+  display: grid;
+  gap: 4px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.entry-flow-heading strong {
+  font-family: var(--display);
+  font-size: 18px;
+}
+
+.entry-flow-heading small {
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.setup-lobby-main {
+  flex: 1;
+  width: min(100%, 1160px);
+  margin: 0 auto;
+  padding: 24px 18px 108px;
+}
+
+.setup-intro {
+  margin: 0 auto 18px;
+  max-width: 760px;
+  text-align: center;
+}
+
+.setup-intro h1,
+.waiting-room-banner h1 {
+  margin: 5px 0 7px;
+  font-family: var(--display);
+  font-size: clamp(25px, 4vw, 38px);
+  font-weight: 850;
+  line-height: 1.05;
+}
+
+.setup-intro p,
+.waiting-room-banner p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.setup-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-alt);
+  color: var(--emerald);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.setup-leave-button {
+  min-height: 44px;
+}
+
+.lobby-progress {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0;
+  max-width: 940px;
+  margin: 0 auto 16px;
+  padding: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  list-style: none;
+}
+
+.lobby-progress-step {
+  position: relative;
+  display: flex;
+  flex: 1 0 76px;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  text-align: center;
+}
+
+.lobby-progress-step::before {
+  position: absolute;
+  top: 15px;
+  left: calc(-50% + 18px);
+  width: calc(100% - 36px);
+  height: 2px;
+  background: var(--line);
+  content: '';
+}
+
+.lobby-progress-step:first-child::before {
+  display: none;
+}
+
+.lobby-progress-step.complete::before,
+.lobby-progress-step.active::before {
+  background: var(--emerald);
+}
+
+.lobby-progress-marker {
+  z-index: 1;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.lobby-progress-step.active .lobby-progress-marker,
+.lobby-progress-step.complete .lobby-progress-marker {
+  border-color: var(--emerald);
+  background: var(--emerald);
+  color: #fff;
+}
+
+.lobby-progress-step.active {
+  color: var(--ink);
+}
+
+.setup-step-card,
+.waiting-lobby-panel {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 12px 34px rgb(35 25 15 / 7%);
+}
+
+.setup-step-section {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.name-step-section {
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+.name-step-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.setup-step-section > .franchise-picker,
+.waiting-lobby-panel > .franchise-picker {
+  width: 100%;
+}
+
+.lobby-flow-step {
+  animation: lobby-step-enter 180ms ease-out both;
+}
+
+@keyframes lobby-step-enter {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.franchise-card.read-only {
+  cursor: default;
+}
+
+.timer-step-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--amber) 30%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--amber) 7%, var(--surface));
+  color: var(--ink);
+}
+
+.timer-step-note svg {
+  flex: 0 0 auto;
+  color: var(--amber);
+}
+
+.timer-step-note p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.review-identity-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px;
+  border: 1px solid color-mix(in srgb, var(--emerald) 30%, var(--line));
+  border-radius: 12px;
+  background: var(--emerald-soft);
+}
+
+.review-identity-card > div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+}
+
+.review-identity-card strong {
+  font-family: var(--display);
+  font-size: 17px;
+}
+
+.review-identity-card small {
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.review-identity-card > svg:last-child {
+  color: var(--emerald);
+}
+
+.review-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.review-edit-actions .text-link {
+  min-height: 38px;
+}
+
+.setup-footer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.secondary-cta {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.waiting-room-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  max-width: 1160px;
+  margin: 18px auto 8px;
+  padding: 18px 22px;
+  border: 1px solid color-mix(in srgb, var(--amber) 35%, var(--line));
+  border-radius: 16px;
+  background: linear-gradient(115deg, color-mix(in srgb, var(--amber) 12%, var(--surface)), var(--surface));
+}
+
+.waiting-room-stats {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: right;
+}
+
+.waiting-room-stats span:first-child {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  color: var(--emerald);
+}
+
+.lobby-nav-tabs {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  max-width: 1160px;
+  margin: 0 auto 12px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.lobby-nav-tabs button {
+  display: inline-flex;
+  min-width: 104px;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.lobby-nav-tabs button.active {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.lobby-nav-tabs button small {
+  display: grid;
+  min-width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 10px;
+}
+
+.waiting-lobby-content {
+  width: min(100%, 1160px);
+  margin: 0 auto;
+  padding: 0 16px 104px;
+}
+
+.waiting-lobby-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.waiting-participant-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: 9px;
+}
+
+.waiting-participant-card {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--paper);
+}
+
+.waiting-participant-card.is-me {
+  border-color: color-mix(in srgb, var(--emerald) 50%, var(--line));
+}
+
+.waiting-participant-card.offline {
+  opacity: 0.62;
+}
+
+.waiting-participant-avatar {
+  display: grid;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-alt);
+  color: var(--emerald);
+  font-family: var(--display);
+  font-weight: 850;
+}
+
+.waiting-participant-copy {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.waiting-participant-copy strong,
+.waiting-participant-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.waiting-participant-copy strong {
+  font-size: 13px;
+}
+
+.waiting-participant-copy small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.waiting-participant-card .host-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--amber) 12%, var(--surface));
+  color: var(--amber);
+  font-size: 9px;
+  font-weight: 850;
+}
+
+.waiting-participant-card .presence-dot {
+  flex: 0 0 auto;
+}
+
+.waiting-franchise-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.waiting-franchise-heading h3 {
+  margin: 3px 0 0;
+  font-family: var(--display);
+  font-size: 20px;
+}
+
+.waiting-franchise-heading > small {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: right;
+}
+
+.auction-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.auction-summary-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--paper);
+}
+
+.auction-summary-card strong {
+  font-family: var(--display);
+  font-size: 15px;
+}
+
+.auction-summary-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.auction-summary-card .rules-compact-summary {
+  padding: 0;
+  border: 0;
+}
+
+.rules-summary-card {
+  grid-column: 1 / -1;
+}
+
+.summary-team-purses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.summary-team-purses span {
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: var(--surface-alt);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.lobby-rules-note {
+  margin: 0;
+  padding: 12px 14px;
+  border-left: 3px solid var(--emerald);
+  background: var(--emerald-soft);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.waiting-lobby-footer {
+  max-width: none;
+}
+
 /* Auction Room (Mobile-first) */
 .auction-shell {
   min-height: 100dvh;
@@ -3129,7 +3653,7 @@ a:focus-visible {
 
 /* Current set roster (right rail) */
 .current-set-row {
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .current-set-row strong.is-live {
@@ -3615,5 +4139,187 @@ a:focus-visible {
 
   .sticky-bid-bar {
     grid-template-columns: minmax(0, 1fr) minmax(86px, auto) minmax(56px, auto);
+  }
+}
+
+@media (max-width: 600px) {
+  .setup-topbar {
+    flex-wrap: wrap;
+  }
+
+  .setup-role-pill {
+    margin-left: auto;
+  }
+
+  .setup-leave-button {
+    min-width: 44px;
+    justify-content: center;
+  }
+
+  .waiting-lobby-shell .lobby-topbar {
+    flex-wrap: wrap;
+  }
+
+  .waiting-lobby-shell .lobby-brand {
+    flex: 1 1 135px;
+  }
+
+  .waiting-lobby-shell .lobby-share-actions {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .setup-lobby-main {
+    padding: 18px 10px 112px;
+  }
+
+  .setup-intro {
+    margin-bottom: 14px;
+    padding-inline: 4px;
+  }
+
+  .lobby-progress {
+    justify-content: flex-start;
+    margin-bottom: 12px;
+  }
+
+  .lobby-progress-step {
+    flex: 1 0 70px;
+    font-size: 9px;
+  }
+
+  .setup-step-card,
+  .waiting-lobby-panel {
+    padding: 13px;
+    border-radius: 13px;
+  }
+
+  .setup-step-section {
+    gap: 13px;
+  }
+
+  .setup-footer {
+    padding-top: 8px;
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+
+  .setup-footer .lobby-footer-status {
+    display: none;
+  }
+
+  .setup-footer-actions {
+    width: 100%;
+  }
+
+  .setup-footer-actions > button {
+    flex: 1;
+  }
+
+  .setup-footer-actions .primary-cta {
+    min-width: 0;
+  }
+
+  .waiting-room-banner {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+    margin: 10px 10px 8px;
+    padding: 14px;
+  }
+
+  .waiting-room-banner h1 {
+    font-size: 25px;
+  }
+
+  .waiting-room-stats {
+    grid-template-columns: auto auto;
+    gap: 12px;
+    text-align: left;
+  }
+
+  .waiting-room-stats span:first-child {
+    justify-content: flex-start;
+  }
+
+  .waiting-lobby-shell > .lobby-progress {
+    padding-inline: 9px;
+  }
+
+  .lobby-nav-tabs {
+    margin: 0 10px 10px;
+    gap: 3px;
+    padding: 4px;
+  }
+
+  .lobby-nav-tabs button {
+    flex: 1;
+    min-width: 0;
+    gap: 5px;
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+
+  .waiting-lobby-content {
+    padding: 0 10px 100px;
+  }
+
+  .waiting-participant-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .waiting-franchise-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .waiting-franchise-heading > small {
+    text-align: left;
+  }
+
+  .waiting-lobby-footer .lobby-footer-status span {
+    display: none;
+  }
+
+  .waiting-lobby-footer .start-cta {
+    min-width: 132px;
+  }
+}
+
+@media (max-width: 380px) {
+  .setup-role-pill {
+    padding-inline: 8px;
+    font-size: 9px;
+  }
+
+  .lobby-progress-step {
+    flex-basis: 64px;
+    font-size: 8px;
+  }
+
+  .auction-summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .rules-summary-card {
+    grid-column: auto;
+  }
+
+  .review-edit-actions {
+    gap: 5px 10px;
+  }
+
+  .waiting-room-stats {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .waiting-participant-card {
+    gap: 7px;
+    padding: 8px;
+  }
+
+  .waiting-participant-card .host-badge {
+    font-size: 8px;
   }
 }

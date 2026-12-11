@@ -51,6 +51,18 @@ describe('multiplayer auction purse & host-only configuration', () => {
     expect(RULES.maxOverseas).toBe(8)
   })
 
+  it('requires the host to claim a franchise before starting', () => {
+    let state = createInitialRoomState({ roomCode: 'HOST01', hostId: 'host-1', hostName: 'Host' })
+    state = reducer(state, { type: 'JOIN_PARTICIPANT', participantId: 'guest-1', name: 'Guest' })
+    state = reducer(state, { type: 'SELECT_TEAM', participantId: 'guest-1', teamId: 'mi' })
+
+    const guestTeamCannotStart = reducer(state, { type: 'START', actorId: 'host-1' })
+    expect(guestTeamCannotStart.phase).toBe('lobby')
+
+    state = reducer(state, { type: 'SELECT_TEAM', participantId: 'host-1', teamId: 'csk' })
+    expect(reducer(state, { type: 'START', actorId: 'host-1' }).phase).toBe('live')
+  })
+
   it('allows only the host to configure purses and clock', () => {
     let state = createInitialRoomState({ roomCode: 'ROOM11', hostId: 'host-1', hostName: 'Host' })
     state = reducer(state, { type: 'JOIN_PARTICIPANT', participantId: 'guest-1', name: 'Guest' })

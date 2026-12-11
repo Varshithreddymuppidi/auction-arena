@@ -157,15 +157,19 @@ export function HostSettingsPanel({
   isHost,
   send,
   variant = 'lobby',
+  section = 'all',
 }: {
   state: RoomState
   isHost: boolean
   send: (msg: ClientMessage) => void
   variant?: 'lobby' | 'live'
+  section?: 'all' | 'auction' | 'timer'
 }) {
   const [retainedFilter, setRetainedFilter] = useState('')
   const host = state.participants.find(p => p.id === state.hostId)
   const isLive = variant === 'live'
+  const showAuctionSettings = section === 'all' || section === 'auction'
+  const showTimerSettings = section === 'all' || section === 'timer'
 
   const commitPurse = (next: PurseSettings) => send({ type: 'CONFIGURE_PURSE', settings: next })
   const commitRetained = (next: RetainedPriceSettings) =>
@@ -191,6 +195,8 @@ export function HostSettingsPanel({
         </div>
       )}
 
+      {showAuctionSettings && (
+        <>
       <div className="setting-block">
         <label className="setting-label">Auction Mode</label>
         <div className="option-cards two-col">
@@ -217,8 +223,10 @@ export function HostSettingsPanel({
           <small className="setting-note">Switching mode resets the room to the lobby and clears all bids/results.</small>
         )}
       </div>
+        </>
+      )}
 
-      <div className="setting-block">
+      {showTimerSettings && <div className="setting-block">
         <label className="setting-label">
           <Clock3 size={14} />
           <span>Bidding Clock</span>
@@ -272,8 +280,9 @@ export function HostSettingsPanel({
             Applies immediately: the current countdown shifts by the same amount, and every later lot uses the new times.
           </small>
         )}
-      </div>
+      </div>}
 
+      {showAuctionSettings && <>
       {state.mode === 'scratch' ? (
         <>
           <div className="setting-block">
@@ -471,6 +480,7 @@ export function HostSettingsPanel({
           {getAuctionSets(state).length} sets · {state.players.length} lots in pool
         </span>
       </div>
+      </>}
     </div>
   )
 }

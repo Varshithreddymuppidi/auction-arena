@@ -4,15 +4,47 @@ import type { ClientMessage, RoomState, ServerMessage } from '../domain/types.ts
 const CLIENT_ID_KEY = 'auction_arena_client_id'
 const PLAYER_NAME_KEY = 'auction_arena_player_name'
 const ACTIVE_SESSION_KEY = 'auction_arena_active_room'
+const CREDENTIAL_KEY_PREFIX = 'auction_arena_room_credential:'
+
+function newClientId(): string {
+  return typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `mgr-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+}
+
+function credentialKey(roomCode: string, participantId: string): string {
+  return `${CREDENTIAL_KEY_PREFIX}${roomCode.toUpperCase()}:${participantId}`
+}
+
+function readCredential(roomCode: string, participantId: string): string | undefined {
+  try {
+    return window.localStorage.getItem(credentialKey(roomCode, participantId)) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+function saveCredential(roomCode: string, participantId: string, credential: string) {
+  try {
+    window.localStorage.setItem(credentialKey(roomCode, participantId), credential)
+  } catch {
+    // The current socket remains usable for this session if storage is unavailable.
+  }
+}
+
+function clearCredential(roomCode: string, participantId: string) {
+  try {
+    window.localStorage.removeItem(credentialKey(roomCode, participantId))
+  } catch {
+    // Ignore storage failures.
+  }
+}
 
 function getOrCreateClientId(): string {
   try {
     const existing = window.localStorage.getItem(CLIENT_ID_KEY)
     if (existing) return existing
-    const generated =
-      typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `mgr-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+    const generated = newClientId()
     window.localStorage.setItem(CLIENT_ID_KEY, generated)
     return generated
   } catch {
@@ -56,7 +88,7 @@ function wsEndpoint(): string {
 export type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting'
 
 export function useMultiplayerRoom() {
-  const [clientId] = useState<string>(() => getOrCreateClientId())
+  const [clientId, setClientId] = useState<string>(() => getOrCreateClientId())
   const [playerName, setPlayerNameState] = useState<string>(() => getSavedPlayerName())
   const [initialRoomCode] = useState<string>(() => readUrlRoomCode())
   const [roomState, setRoomState] = useState<RoomState | null>(null)
@@ -74,6 +106,9 @@ export function useMultiplayerRoom() {
   const setPlayerName = useCallback((name: string) => {
     playerNameRef.current = name
     setPlayerNameState(name)
+    if (activeRoomRef.current) {
+      activeRoomRef.current = { ...activeRoomRef.current, name }
+    }
     try {
       window.localStorage.setItem(PLAYER_NAME_KEY, name)
     } catch {
@@ -131,7 +166,12 @@ export function useMultiplayerRoom() {
           if (wsRef.current !== ws) return
           try {
             const msg = JSON.parse(event.data as string) as ServerMessage
-            if (msg.type === 'ROOM_STATE') {
+            if (msg.type === 'PRIVATE_CREDENTIAL') {
+              if (msg.participantId === clientId) {
+                saveCredential(msg.roomCode, msg.participantId, msg.credential)
+                activeRoomRef.current = { roomCode: msg.roomCode, name: playerNameRef.current }
+              }
+            } else if (msg.type === 'ROOM_STATE') {
               setRoomState(msg.state)
               setError(null)
               const self = msg.state.participants.find(p => p.id === clientId)
@@ -147,7 +187,28 @@ export function useMultiplayerRoom() {
               }
             } else if (msg.type === 'ERROR') {
               setError(msg.message)
+              if (msg.code === 'AUTHENTICATION_FAILED') {
+                const failedRoomCode = activeRoomRef.current?.roomCode ??
+                  (initialMessage.type === 'JOIN_ROOM' ? initialMessage.roomCode : '')
+                if (failedRoomCode) clearCredential(failedRoomCode, clientId)
+                activeRoomRef.current = null
+                setRoomState(null)
+                setStatus('idle')
+                manualLeaveRef.current = true
+                clearTimers()
+                ws.close()
+                if (wsRef.current === ws) wsRef.current = null
+                try {
+                  window.sessionStorage.removeItem(ACTIVE_SESSION_KEY)
+                } catch {
+                  // Ignore storage failures
+                }
+                return
+              }
               if (msg.code === 'ROOM_NOT_FOUND') {
+                const missingRoomCode = activeRoomRef.current?.roomCode ??
+                  (initialMessage.type === 'JOIN_ROOM' ? initialMessage.roomCode : '')
+                if (missingRoomCode) clearCredential(missingRoomCode, clientId)
                 activeRoomRef.current = null
                 setRoomState(null)
                 setStatus('idle')
@@ -182,7 +243,13 @@ export function useMultiplayerRoom() {
             setStatus('reconnecting')
             reconnectTimerRef.current = window.setTimeout(() => {
               connectAndSend(
-                { type: 'JOIN_ROOM', roomCode: active.roomCode, clientId, name: active.name },
+                {
+                  type: 'JOIN_ROOM',
+                  roomCode: active.roomCode,
+                  clientId,
+                  name: active.name,
+                  credential: readCredential(active.roomCode, clientId),
+                },
                 true,
               )
             }, 1500)
@@ -213,7 +280,13 @@ export function useMultiplayerRoom() {
     }
     const targetRoom = initialRoomCode || sessionRoom
     if (targetRoom && sessionRoom === targetRoom && savedName) {
-      connectAndSend({ type: 'JOIN_ROOM', roomCode: targetRoom, clientId, name: savedName })
+      connectAndSend({
+        type: 'JOIN_ROOM',
+        roomCode: targetRoom,
+        clientId,
+        name: savedName,
+        credential: readCredential(targetRoom, clientId),
+      })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -246,7 +319,13 @@ export function useMultiplayerRoom() {
       }
       setPlayerName(cleanName)
       activeRoomRef.current = null
-      connectAndSend({ type: 'JOIN_ROOM', roomCode: cleanCode, clientId, name: cleanName })
+      connectAndSend({
+        type: 'JOIN_ROOM',
+        roomCode: cleanCode,
+        clientId,
+        name: cleanName,
+        credential: readCredential(cleanCode, clientId),
+      })
     },
     [clientId, connectAndSend, setPlayerName],
   )
@@ -254,8 +333,14 @@ export function useMultiplayerRoom() {
   const leaveRoom = useCallback(() => {
     manualLeaveRef.current = true
     clearTimers()
+    const socket = wsRef.current
+    const activeRoom = activeRoomRef.current
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'LEAVE_ROOM' }))
+    }
+    if (activeRoom) clearCredential(activeRoom.roomCode, clientId)
     activeRoomRef.current = null
-    wsRef.current?.close()
+    socket?.close()
     wsRef.current = null
     setRoomState(null)
     setStatus('idle')
@@ -266,7 +351,14 @@ export function useMultiplayerRoom() {
     } catch {
       // Ignore storage failures
     }
-  }, [clearTimers])
+    const nextClientId = newClientId()
+    try {
+      window.localStorage.setItem(CLIENT_ID_KEY, nextClientId)
+    } catch {
+      // The replacement ID still works for this page session.
+    }
+    setClientId(nextClientId)
+  }, [clientId, clearTimers])
 
   const send = useCallback(
     (message: ClientMessage) => {
@@ -279,7 +371,13 @@ export function useMultiplayerRoom() {
         const active = activeRoomRef.current
         if (active && (!ws || ws.readyState !== WebSocket.CONNECTING)) {
           connectAndSend(
-            { type: 'JOIN_ROOM', roomCode: active.roomCode, clientId, name: active.name },
+            {
+              type: 'JOIN_ROOM',
+              roomCode: active.roomCode,
+              clientId,
+              name: active.name,
+              credential: readCredential(active.roomCode, clientId),
+            },
             true,
           )
         }

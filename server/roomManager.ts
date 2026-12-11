@@ -1,19 +1,82 @@
 import crypto from 'node:crypto'
 import type { WebSocket } from 'ws'
+import { MINIMUM_SCRATCH_PURSE, RETAINED_PRICE_FLOOR } from '../src/data/ipl2027.ts'
 import { createInitialRoomState, reducer } from '../src/domain/auction.ts'
 import type { ClientMessage, RoomState, ServerMessage } from '../src/domain/types.ts'
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 const RESULT_REVEAL_MS = 2600
 const ROOM_IDLE_TTL_MS = 6 * 60 * 60 * 1000
+const CREDENTIAL_BYTES = 32
+const CREDENTIAL_PATTERN = /^[a-f0-9]{64}$/i
+const CLIENT_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/
+
+function hashCredential(credential: string): string {
+  return crypto.createHash('sha256').update(credential, 'utf8').digest('hex')
+}
+
+function issueCredential(): { credential: string; hash: string } {
+  const credential = crypto.randomBytes(CREDENTIAL_BYTES).toString('hex')
+  return { credential, hash: hashCredential(credential) }
+}
+
+function verifyCredential(credential: unknown, expectedHash: string | null | undefined): boolean {
+  if (typeof credential !== 'string' || !CREDENTIAL_PATTERN.test(credential) || !expectedHash) return false
+  const suppliedHash = Buffer.from(hashCredential(credential), 'hex')
+  const expected = Buffer.from(expectedHash, 'hex')
+  return suppliedHash.length === expected.length && crypto.timingSafeEqual(suppliedHash, expected)
+}
+
+function hashesMatch(first: string | null | undefined, second: string | null | undefined): boolean {
+  if (!first || !second) return false
+  const a = Buffer.from(first, 'hex')
+  const b = Buffer.from(second, 'hex')
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
+
+function hasValidAuctionSetup(state: RoomState): boolean {
+  if (state.players.length === 0 || state.teams.length === 0) return false
+  const clock = state.clockSettings
+  if (
+    !['fast', 'standard', 'relaxed'].includes(clock.preset) ||
+    !Number.isInteger(clock.openSeconds) || clock.openSeconds < 3 || clock.openSeconds > 60 ||
+    !Number.isInteger(clock.bidSeconds) || clock.bidSeconds < 3 || clock.bidSeconds > 60
+  ) return false
+
+  if (state.mode !== 'scratch' && state.mode !== 'mini-2027') return false
+  if (state.mode === 'mini-2027') return true
+
+  const purse = state.purseSettings
+  if (
+    !['common', 'individual'].includes(purse.mode) ||
+    !['quick', 'standard', 'full'].includes(purse.auctionLength)
+  ) return false
+  const purses = purse.mode === 'common'
+    ? [purse.commonPurse]
+    : state.teams.map(team => purse.teamPurses[team.id])
+  if (purses.some(amount => !Number.isFinite(amount) || amount < MINIMUM_SCRATCH_PURSE || amount > 180)) return false
+
+  const retained = state.retainedPriceSettings
+  if (
+    !['default', 'manual'].includes(retained.mode) ||
+    !Number.isFinite(retained.defaultPrice) || retained.defaultPrice < RETAINED_PRICE_FLOOR || retained.defaultPrice > 2 ||
+    Object.values(retained.prices).some(price => !Number.isFinite(price) || price < RETAINED_PRICE_FLOOR || price > 2)
+  ) return false
+  return true
+}
 
 type SocketMeta = {
   roomCode: string
   clientId: string
+  authenticated: boolean
+  isHost: boolean
+  credentialHash: string
 }
 
 type RoomRecord = {
   state: RoomState
+  hostCredentialHash: string | null
+  participantCredentialHashes: Map<string, string>
   sockets: Map<string, Set<WebSocket>>
   tickTimer: ReturnType<typeof setInterval> | null
   resultTimer: ReturnType<typeof setTimeout> | null
@@ -74,8 +137,9 @@ export class RoomManager {
     }
   }
 
-  createRoom(hostId: string, hostName: string): RoomState {
+  private createRoom(hostId: string, hostName: string): { state: RoomState; credential: string } {
     const cleanHostId = hostId.trim()
+    const hostCredential = issueCredential()
     const existingCodes = new Set(this.rooms.keys())
     const roomCode = generateRoomCode(existingCodes)
     const state = createInitialRoomState({
@@ -87,12 +151,14 @@ export class RoomManager {
     })
     this.rooms.set(roomCode, {
       state,
+      hostCredentialHash: hostCredential.hash,
+      participantCredentialHashes: new Map(),
       sockets: new Map(),
       tickTimer: null,
       resultTimer: null,
       lastActivityAt: Date.now(),
     })
-    return state
+    return { state, credential: hostCredential.credential }
   }
 
   getRoomState(roomCode: string): RoomState | null {
@@ -102,7 +168,9 @@ export class RoomManager {
   handleMessage(ws: WebSocket, raw: string) {
     let msg: ClientMessage
     try {
-      msg = JSON.parse(raw) as ClientMessage
+      const parsed: unknown = JSON.parse(raw)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid message')
+      msg = parsed as ClientMessage
     } catch {
       send(ws, { type: 'ERROR', code: 'BAD_JSON', message: 'Invalid message payload.' })
       return
@@ -114,23 +182,30 @@ export class RoomManager {
     }
 
     if (msg.type === 'CREATE_ROOM') {
-      const clientId = msg.clientId?.trim()
-      if (!clientId) {
+      const clientId = typeof msg.clientId === 'string' ? msg.clientId.trim() : ''
+      if (!clientId || !CLIENT_ID_PATTERN.test(clientId)) {
         send(ws, { type: 'ERROR', code: 'INVALID_CLIENT', message: 'Missing client identifier.' })
         return
       }
       this.detachSocket(ws)
-      const created = this.createRoom(clientId, msg.name || 'Host')
-      const room = this.rooms.get(created.roomCode)!
-      this.attachSocket(room, clientId, ws)
+      const created = this.createRoom(clientId, typeof msg.name === 'string' ? msg.name : 'Host')
+      const room = this.rooms.get(created.state.roomCode)!
+      this.attachSocket(room, clientId, ws, room.hostCredentialHash!)
+      send(ws, {
+        type: 'PRIVATE_CREDENTIAL',
+        roomCode: created.state.roomCode,
+        participantId: clientId,
+        role: 'host',
+        credential: created.credential,
+      })
       this.broadcast(room)
       return
     }
 
     if (msg.type === 'JOIN_ROOM') {
-      const code = msg.roomCode?.trim().toUpperCase()
-      const clientId = msg.clientId?.trim()
-      if (!code || !clientId) {
+      const code = typeof msg.roomCode === 'string' ? msg.roomCode.trim().toUpperCase() : ''
+      const clientId = typeof msg.clientId === 'string' ? msg.clientId.trim() : ''
+      if (!code || !clientId || !CLIENT_ID_PATTERN.test(clientId)) {
         send(ws, { type: 'ERROR', code: 'INVALID_JOIN', message: 'Room code and player ID are required.' })
         return
       }
@@ -139,14 +214,51 @@ export class RoomManager {
         send(ws, { type: 'ERROR', code: 'ROOM_NOT_FOUND', message: `Room ${code} was not found.` })
         return
       }
+      const existingParticipant = room.state.participants.find(participant => participant.id === clientId)
+      const expectedHash = clientId === room.state.hostId
+        ? room.hostCredentialHash
+        : room.participantCredentialHashes.get(clientId)
+      let credentialToDeliver: string | null = null
+      let credentialHashForSocket: string | null = expectedHash ?? null
+
+      if (existingParticipant) {
+        if (!verifyCredential(msg.credential, expectedHash)) {
+          send(ws, { type: 'ERROR', code: 'AUTHENTICATION_FAILED', message: 'Room credentials could not be verified.' })
+          return
+        }
+      } else {
+        // Credentials are bound to the participant ID that received them.
+        if (msg.credential !== undefined || clientId === room.state.hostId) {
+          send(ws, { type: 'ERROR', code: 'AUTHENTICATION_FAILED', message: 'Room credentials could not be verified.' })
+          return
+        }
+        const issued = issueCredential()
+        room.participantCredentialHashes.set(clientId, issued.hash)
+        credentialToDeliver = issued.credential
+        credentialHashForSocket = issued.hash
+        room.state = reducer(room.state, {
+          type: 'JOIN_PARTICIPANT',
+          participantId: clientId,
+          name: typeof msg.name === 'string' ? msg.name : 'Manager',
+        })
+      }
+
       this.detachSocket(ws)
-      room.state = reducer(room.state, {
-        type: 'JOIN_PARTICIPANT',
-        participantId: clientId,
-        name: msg.name || 'Manager',
-      })
       room.lastActivityAt = Date.now()
-      this.attachSocket(room, clientId, ws)
+      if (!credentialHashForSocket) {
+        send(ws, { type: 'ERROR', code: 'AUTHENTICATION_FAILED', message: 'Room credentials could not be verified.' })
+        return
+      }
+      this.attachSocket(room, clientId, ws, credentialHashForSocket)
+      if (credentialToDeliver) {
+        send(ws, {
+          type: 'PRIVATE_CREDENTIAL',
+          roomCode: room.state.roomCode,
+          participantId: clientId,
+          role: 'participant',
+          credential: credentialToDeliver,
+        })
+      }
       this.broadcast(room)
       return
     }
@@ -165,6 +277,18 @@ export class RoomManager {
     const { clientId } = meta
     room.lastActivityAt = Date.now()
 
+    if (!meta.authenticated) {
+      send(ws, { type: 'ERROR', code: 'AUTHENTICATION_FAILED', message: 'Room credentials could not be verified.' })
+      return
+    }
+    const activeCredentialHash = meta.isHost
+      ? room.hostCredentialHash
+      : room.participantCredentialHashes.get(clientId)
+    if (!hashesMatch(meta.credentialHash, activeCredentialHash)) {
+      send(ws, { type: 'ERROR', code: 'AUTHENTICATION_FAILED', message: 'Room credentials could not be verified.' })
+      return
+    }
+
     const hostOnlyTypes = new Set([
       'SET_MODE',
       'CONFIGURE_PURSE',
@@ -174,15 +298,38 @@ export class RoomManager {
       'TOGGLE_PAUSE',
       'RESET',
     ])
-    if (hostOnlyTypes.has(msg.type) && clientId !== room.state.hostId) {
+    if (hostOnlyTypes.has(msg.type) && (!meta.isHost || clientId !== room.state.hostId)) {
       send(ws, { type: 'ERROR', code: 'HOST_ONLY', message: 'Only the room host can change settings or control the auction.' })
       return
     }
 
     switch (msg.type) {
+      case 'LEAVE_ROOM': {
+        const participant = room.state.participants.find(p => p.id === clientId)
+        // Keep a leading franchise reserved through settlement. Ordinary
+        // disconnects also retain claims so reconnecting managers keep them.
+        if (participant?.teamId && room.state.leaderId !== participant.teamId) {
+          room.state = reducer(room.state, { type: 'SELECT_TEAM', participantId: clientId, teamId: null })
+        }
+        if (meta.isHost) room.hostCredentialHash = null
+        else room.participantCredentialHashes.delete(clientId)
+        this.detachParticipantSockets(room, clientId)
+        this.syncTimers(room)
+        this.broadcast(room)
+        return
+      }
       case 'SELECT_TEAM':
         room.state = reducer(room.state, { type: 'SELECT_TEAM', participantId: clientId, teamId: msg.teamId })
         break
+      case 'SET_NAME': {
+        const name = typeof msg.name === 'string' ? msg.name.trim().slice(0, 24) : ''
+        if (!name || room.state.phase !== 'lobby') {
+          send(ws, { type: 'ERROR', code: 'INVALID_NAME', message: 'Enter a valid display name before the auction starts.' })
+          return
+        }
+        room.state = reducer(room.state, { type: 'SET_PARTICIPANT_NAME', participantId: clientId, name })
+        break
+      }
       case 'SET_MODE':
         room.state = reducer(room.state, { type: 'SET_MODE', actorId: clientId, mode: msg.mode })
         break
@@ -196,8 +343,12 @@ export class RoomManager {
         room.state = reducer(room.state, { type: 'CONFIGURE_CLOCK', actorId: clientId, settings: msg.settings })
         break
       case 'START':
-        if (room.state.participants.every(p => !p.teamId)) {
-          send(ws, { type: 'ERROR', code: 'NO_TEAMS', message: 'At least one player must claim a franchise before starting.' })
+        if (!room.state.participants.find(p => p.id === room.state.hostId)?.teamId) {
+          send(ws, { type: 'ERROR', code: 'HOST_TEAM_REQUIRED', message: 'The host must claim a franchise before starting.' })
+          return
+        }
+        if (!hasValidAuctionSetup(room.state)) {
+          send(ws, { type: 'ERROR', code: 'INVALID_AUCTION_SETUP', message: 'Auction setup is incomplete or invalid.' })
           return
         }
         room.state = reducer(room.state, { type: 'START', actorId: clientId })
@@ -227,14 +378,20 @@ export class RoomManager {
     this.detachSocket(ws)
   }
 
-  private attachSocket(room: RoomRecord, clientId: string, ws: WebSocket) {
+  private attachSocket(room: RoomRecord, clientId: string, ws: WebSocket, credentialHash: string) {
     let set = room.sockets.get(clientId)
     if (!set) {
       set = new Set()
       room.sockets.set(clientId, set)
     }
     set.add(ws)
-    this.socketMeta.set(ws, { roomCode: room.state.roomCode, clientId })
+    this.socketMeta.set(ws, {
+      roomCode: room.state.roomCode,
+      clientId,
+      authenticated: true,
+      isHost: clientId === room.state.hostId,
+      credentialHash,
+    })
     room.state = reducer(room.state, {
       type: 'SET_PARTICIPANT_CONNECTED',
       participantId: clientId,
@@ -242,7 +399,22 @@ export class RoomManager {
     })
   }
 
-  private detachSocket(ws: WebSocket) {
+  private detachParticipantSockets(room: RoomRecord, clientId: string) {
+    const sockets = room.sockets.get(clientId)
+    if (!sockets) return
+    room.sockets.delete(clientId)
+    for (const socket of sockets) {
+      this.socketMeta.delete(socket)
+      if (socket.readyState === 1) socket.close(1000, 'Left room')
+    }
+    room.state = reducer(room.state, {
+      type: 'SET_PARTICIPANT_CONNECTED',
+      participantId: clientId,
+      connected: false,
+    })
+  }
+
+  private detachSocket(ws: WebSocket, broadcastDisconnect = true) {
     const meta = this.socketMeta.get(ws)
     if (!meta) return
     this.socketMeta.delete(ws)
@@ -258,7 +430,7 @@ export class RoomManager {
           participantId: meta.clientId,
           connected: false,
         })
-        this.broadcast(room)
+        if (broadcastDisconnect) this.broadcast(room)
       }
     }
   }

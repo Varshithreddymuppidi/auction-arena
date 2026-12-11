@@ -645,6 +645,17 @@ export function reducer(s: RoomState, action: Action): RoomState {
         ),
       }
 
+    case 'SET_PARTICIPANT_NAME': {
+      const cleanName = action.name.trim().slice(0, 24)
+      if (!cleanName) return s
+      return {
+        ...s,
+        participants: s.participants.map(p =>
+          p.id === action.participantId ? { ...p, name: cleanName } : p,
+        ),
+      }
+    }
+
     case 'SELECT_TEAM': {
       if (s.phase === 'complete') return s
       const participant = s.participants.find(p => p.id === action.participantId)
@@ -852,7 +863,7 @@ export function reducer(s: RoomState, action: Action): RoomState {
 
     case 'START': {
       if (action.actorId !== s.hostId || s.phase !== 'lobby') return s
-      if (getClaimedTeamIds(s).size === 0) return s
+      if (!getParticipant(s, s.hostId)?.teamId || getClaimedTeamIds(s).size === 0) return s
       // Opening lot is drawn randomly from the first set, during the auction.
       const drawn = drawFromCurrentSet(s.players, 0, s.seed)
       const firstPlayer = drawn.players[0]

@@ -7,6 +7,7 @@ function App() {
   const {
     clientId,
     playerName,
+    setPlayerName,
     initialRoomCode,
     roomState,
     status,
@@ -48,7 +49,13 @@ function App() {
         </div>
       )}
       {roomState.phase === 'lobby' ? (
-        <LobbyScreen state={roomState} clientId={clientId} send={send} onLeave={leaveRoom} />
+        <LobbyScreen
+          state={roomState}
+          clientId={clientId}
+          send={send}
+          onLeave={leaveRoom}
+          onSavePlayerName={setPlayerName}
+        />
       ) : (
         <AuctionRoom state={roomState} clientId={clientId} send={send} onLeave={leaveRoom} />
       )}

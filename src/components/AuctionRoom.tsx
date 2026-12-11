@@ -127,6 +127,7 @@ function TeamBoardRow({
 function StickyBidBar({
   price,
   nextAmount,
+  isHost,
   seconds,
   callout,
   clockPercent,
@@ -139,6 +140,7 @@ function StickyBidBar({
 }: {
   price: number
   nextAmount: number
+  isHost: boolean
   seconds: number
   callout: string | null
   clockPercent: number
@@ -153,10 +155,14 @@ function StickyBidBar({
     <div className="sticky-bid-bar" style={{ '--auction-color': leaderColor } as React.CSSProperties}>
       <div className="sticky-bid-info">
         <strong>{moneyExact(price)}</strong>
-        <span>
-          {seconds}s{callout ? ` · ${callout}` : ''}
-        </span>
-        <i className={seconds < 5 ? 'urgent' : ''} style={{ width: `${clockPercent}%` }} />
+        {isHost && (
+          <>
+            <span>
+              {seconds}s{callout ? ` · ${callout}` : ''}
+            </span>
+            <i className={seconds < 5 ? 'urgent' : ''} style={{ width: `${clockPercent}%` }} />
+          </>
+        )}
       </div>
       {hasTeam ? (
         <>
@@ -331,7 +337,6 @@ function CurrentSetRailSection({ state }: { state: RoomState }) {
           </p>
           {visible.map(entry => (
             <article className="next-set-row current-set-row" key={`${entry.index}-${entry.player.id}`}>
-              <PlayerMonogramCard player={entry.player} teamColor={entry.player.accent ?? '#155b3b'} compact />
               <div>
                 <b>{entry.player.name}</b>
                 <span>
@@ -563,7 +568,7 @@ export function AuctionRoom({
   }, [canBid, canPass, isHost, myTeam, send, state.phase])
 
   
-  const hostSettingsDrawer = hostSettingsOpen ? (
+  const hostSettingsDrawer = hostSettingsOpen && isHost ? (
     <>
       <button
         type="button"
@@ -615,10 +620,12 @@ export function AuctionRoom({
                 <Users size={13} />
                 <span>All Squads</span>
               </button>
-              <button type="button" className="chip-button" onClick={() => setHostSettingsOpen(true)}>
-                <SlidersHorizontal size={13} />
-                <span>Settings</span>
-              </button>
+              {isHost && (
+                <button type="button" className="chip-button" onClick={() => setHostSettingsOpen(true)}>
+                  <SlidersHorizontal size={13} />
+                  <span>Settings</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="icon-button"
@@ -703,16 +710,18 @@ export function AuctionRoom({
               <Users size={14} />
               <span className="desktop-only">Squads</span>
             </button>
-            <button
-              type="button"
-              className="icon-chip"
-              onClick={() => setHostSettingsOpen(true)}
-              aria-label="Auction settings"
-              title="Settings — clock, purse, pool and retained prices can be changed during the auction"
-            >
-              <SlidersHorizontal size={14} />
-              <span className="desktop-only">Settings</span>
-            </button>
+            {isHost && (
+              <button
+                type="button"
+                className="icon-chip"
+                onClick={() => setHostSettingsOpen(true)}
+                aria-label="Auction settings"
+                title="Settings — clock, purse, pool and retained prices can be changed during the auction"
+              >
+                <SlidersHorizontal size={14} />
+                <span className="desktop-only">Settings</span>
+              </button>
+            )}
 
             {isHost && (
               <>
@@ -746,9 +755,11 @@ export function AuctionRoom({
             >
               {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
             </button>
-            <button type="button" className="icon-button" title="Leave room" aria-label="Leave room" onClick={onLeave}>
-              <LogOut size={14} />
-            </button>
+            {isHost && (
+              <button type="button" className="icon-button" title="Leave room" aria-label="Leave room" onClick={onLeave}>
+                <LogOut size={14} />
+              </button>
+            )}
           </div>
         </div>
 
@@ -997,18 +1008,20 @@ export function AuctionRoom({
                     </div>
                   </div>
 
-                  <div className="timer-block">
-                    <div className="timer-caption">
-                      <span>{callout ?? (state.phase === 'live' ? 'Closing in' : state.phase === 'paused' ? 'Paused' : 'Settled')}</span>
-                      <b>{state.phase === 'live' ? `${String(state.seconds).padStart(2, '0')}s` : '--'}</b>
+                  {isHost && (
+                    <div className="timer-block">
+                      <div className="timer-caption">
+                        <span>{callout ?? (state.phase === 'live' ? 'Closing in' : state.phase === 'paused' ? 'Paused' : 'Settled')}</span>
+                        <b>{state.phase === 'live' ? `${String(state.seconds).padStart(2, '0')}s` : '--'}</b>
+                      </div>
+                      <div className="timer-track">
+                        <i
+                          className={state.seconds < 5 ? 'urgent' : ''}
+                          style={{ width: `${state.phase === 'live' ? clockPercent : 0}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="timer-track">
-                      <i
-                        className={state.seconds < 5 ? 'urgent' : ''}
-                        style={{ width: `${state.phase === 'live' ? clockPercent : 0}%` }}
-                      />
-                    </div>
-                  </div>
+                  )}
                 </div>
 
                 {myTeam ? (
@@ -1232,6 +1245,7 @@ export function AuctionRoom({
           <StickyBidBar
             price={currentPrice}
             nextAmount={nextAmount}
+            isHost={isHost}
             seconds={state.seconds}
             callout={callout}
             clockPercent={clockPercent}
