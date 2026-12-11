@@ -356,14 +356,6 @@
           "contractSalaryLakh": 200
         },
         {
-          "id": "retained-gt-04",
-          "name": "Gurnoor Singh Brar",
-          "teamId": "gt",
-          "overseas": false,
-          "traded": false,
-          "contractSalaryLakh": 130
-        },
-        {
           "id": "retained-gt-05",
           "name": "Harshal Patel",
           "teamId": "gt",
@@ -482,6 +474,14 @@
           "overseas": false,
           "traded": false,
           "contractSalaryLakh": 850
+        },
+        {
+          "id": "retained-pbks-14",
+          "name": "Suryansh Shedge",
+          "teamId": "gt",
+          "overseas": false,
+          "traded": true,
+          "contractSalaryLakh": 100
         },
         {
           "id": "retained-gt-20",
@@ -1000,6 +1000,14 @@
           "contractSalaryLakh": 300
         },
         {
+          "id": "retained-gt-04",
+          "name": "Gurnoor Singh Brar",
+          "teamId": "pbks",
+          "overseas": false,
+          "traded": true,
+          "contractSalaryLakh": 130
+        },
+        {
           "id": "retained-pbks-04",
           "name": "Hardik Pandya",
           "teamId": "pbks",
@@ -1078,14 +1086,6 @@
           "overseas": false,
           "traded": false,
           "contractSalaryLakh": 2675
-        },
-        {
-          "id": "retained-pbks-14",
-          "name": "Suryansh Shedge",
-          "teamId": "pbks",
-          "overseas": false,
-          "traded": false,
-          "contractSalaryLakh": 30
         },
         {
           "id": "retained-pbks-15",
@@ -9277,9 +9277,9 @@
     {
       "id": "retained-gt-04",
       "name": "Gurnoor Singh Brar",
-      "teamId": "gt",
+      "teamId": "pbks",
       "overseas": false,
-      "traded": false,
+      "traded": true,
       "contractSalaryLakh": 130
     },
     {
@@ -9941,10 +9941,10 @@
     {
       "id": "retained-pbks-14",
       "name": "Suryansh Shedge",
-      "teamId": "pbks",
+      "teamId": "gt",
       "overseas": false,
-      "traded": false,
-      "contractSalaryLakh": 30
+      "traded": true,
+      "contractSalaryLakh": 100
     },
     {
       "id": "retained-pbks-15",
