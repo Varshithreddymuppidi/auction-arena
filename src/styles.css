@@ -4323,3 +4323,40 @@ a:focus-visible {
     font-size: 8px;
   }
 }
+
+/* Floating scroll-to-active-player button: vertical middle of the right edge */
+.scroll-to-player-btn {
+  position: fixed;
+  right: 20px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 100;
+  background: var(--emerald);
+  color: #fff;
+  border: 0;
+  border-radius: 50%;
+  width: 48px;
+  height: 48px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scroll-to-player-btn svg {
+  width: clamp(20px, 5vw, 24px);
+  height: clamp(20px, 5vw, 24px);
+}
+
+.scroll-to-player-btn:hover {
+  filter: brightness(1.08);
+}
+
+@media (max-width: 640px) {
+  .scroll-to-player-btn {
+    right: 12px;
+    width: 44px;
+    height: 44px;
+  }
+}

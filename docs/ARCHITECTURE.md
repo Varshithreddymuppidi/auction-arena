@@ -120,6 +120,10 @@ Four complementary views — use whichever matches the question:
 
 ## Changelog
 
+### 2026-12-12 — Floating scroll-to-active-player button
+- `AuctionRoom`: fixed circular button at the vertical middle of the right edge (`right: 20px` desktop, `12px` at ≤640px, `top: 50%` with `translateY(-50%)`) that switches mobile to the Stage tab and smooth-scrolls the active player card into view. Hidden while the squad drawer, All Squads overlay, or host-settings drawer is open so it never covers their controls.
+- Mobile Feed tab label shortened from “Feed & Sales” to `Feed (n)` so all four tabs (Stage / Teams / Upcoming / Feed) stay readable on narrow screens.
+
 ### 2026-12-12 — Telemetry wired up (foundation commit was dead code)
 - The monitoring foundation commit (`faca476`) added `server/telemetry.ts` + `src/monitoring.ts` and the PostHog/Sentry deps but **never wired them in** — nothing imported `ServerTelemetry`, and `main.tsx` never called `initializeMonitoring()`, so no telemetry actually flowed. (Locally the build also failed until `npm install`/`npm ci` was re-run, since `node_modules` predated the new deps.)
 - Server: `RoomManager` now owns a `ServerTelemetry` (connections, inbound messages, completions on entering `complete`), exposes `getTelemetrySnapshot()` / `getLiveSnapshot()`, and `server/index.ts` serves `GET /api/stats` (aggregate public; `?detail=1` live rooms/users gated by `ADMIN_TOKEN`, loopback-only when unset), emits the throttled `[METRIC]` log line, and optionally inits `@sentry/node` when `SENTRY_DSN` is set. See “Monitoring, Telemetry & Live Users”.

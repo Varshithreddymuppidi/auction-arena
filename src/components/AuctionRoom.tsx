@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   BarChart3,
   Check,
+  ChevronDown,
   Clock3,
   Crown,
   Gavel,
@@ -785,6 +786,25 @@ export function AuctionRoom({
         </div>
       </header>
 
+      {!drawerTeam && !allSquadsOpen && !hostSettingsOpen && (
+        <button
+          type="button"
+          className="scroll-to-player-btn"
+          aria-label="Scroll to active player"
+          title="Scroll to active player"
+          onClick={() => {
+            setMobileTab('stage')
+            window.setTimeout(() => {
+              document
+                .querySelector('.player-stage-card')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+            }, 60)
+          }}
+        >
+          <ChevronDown />
+        </button>
+      )}
+
       {shareNote && (
         <div className="toast-banner" role="status">
           <Check size={15} />
@@ -824,7 +844,7 @@ export function AuctionRoom({
           onClick={() => setMobileTab('feed')}
         >
           <MessageSquare size={14} />
-          <span>Feed & Sales</span>
+          <span>Feed ({state.results.length})</span>
         </button>
       </nav>
 
