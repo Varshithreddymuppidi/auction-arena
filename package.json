@@ -15,8 +15,11 @@
     "build:retained-valuations": "node scripts/generate-retained-valuations.mjs"
   },
   "dependencies": {
+    "@sentry/node": "^11.27.0",
+    "@sentry/react": "^11.27.0",
     "flag-icons": "^7.6.0",
     "lucide-react": "^0.468.0",
+    "posthog-js": "^1.458.9",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "ws": "^8.23.2"
