@@ -4,7 +4,7 @@ import {
   ArrowUpRight,
   BarChart3,
   Check,
-  ChevronDown,
+  ChevronUp,
   Clock3,
   Crown,
   Gavel,
@@ -801,7 +801,7 @@ export function AuctionRoom({
             }, 60)
           }}
         >
-          <ChevronDown />
+          <ChevronUp />
         </button>
       )}
 
