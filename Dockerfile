@@ -7,6 +7,16 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
+# Build-time monitoring keys (vite.config.ts inlines them via `define`).
+# Declare as ARG so platforms (Railway service vars / `docker build
+# --build-arg`) can pass them into the frontend build; empty = monitoring
+# off and no SDK code ships. POSTHOG_KEY/SENTRY_DSN are publishable client
+# keys, safe to embed in the bundle — never put ADMIN_TOKEN here.
+ARG POSTHOG_KEY=""
+ARG POSTHOG_HOST=""
+ARG SENTRY_DSN=""
+ENV POSTHOG_KEY=$POSTHOG_KEY POSTHOG_HOST=$POSTHOG_HOST SENTRY_DSN=$SENTRY_DSN
+
 COPY tsconfig.json vite.config.ts index.html ./
 COPY src ./src
 COPY public ./public

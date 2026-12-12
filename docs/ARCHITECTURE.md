@@ -11,7 +11,8 @@ Auction Arena uses an **authoritative server architecture**. All mutable auction
 2. **Join Room** (`GET /api/rooms/:code` check + WS `JOIN_ROOM`):
    - Validates room existence.
    - Reconnects existing `clientId` (preserving `isHost`, `teamId`, and connection status) or adds a new participant.
-   - Guests cannot mutate `mode`, `purseSettings`, `retainedPriceSettings`, `clockSettings`, or trigger `START` / `TOGGLE_PAUSE` / `RESET`.
+   - **Per-room credentials (do not regress)**: `CREATE_ROOM` and first-time `JOIN_ROOM` are answered with a one-time `PRIVATE_CREDENTIAL` message (64-hex token, `role: 'host' | 'participant'`). The server stores only its SHA-256 hash (`hostCredentialHash` / `participantCredentialHashes` in `RoomRecord`); the client stores the token in `localStorage` under `auction_arena_room_credential:<ROOM>:<participantId>` (`useMultiplayerRoom`). Any later join/reconnect presenting an existing `clientId` must send `credential` — a wrong/missing one, a token issued to a different participant, or a *new* socket claiming `clientId === hostId` is rejected with `AUTHENTICATION_FAILED`. Copying a public `clientId`/`hostId` therefore cannot impersonate anyone. `LEAVE_ROOM` revokes the credential (returning needs a fresh `clientId`); an ordinary disconnect does **not** revoke it and retains the team claim. The host is never transferred (`hostId` is immutable for the room's life).
+   - Guests cannot mutate `mode`, `purseSettings`, `retainedPriceSettings`, `clockSettings`, or trigger `START` / `TOGGLE_PAUSE` / `RESET` (`HOST_ONLY`).
 3. **Team Claiming (`SELECT_TEAM`)**:
    - Allowed in any phase except `complete` (lobby claim/switch, plus late claim/switch of an *unclaimed* franchise mid-auction from the Teams board).
    - Prevents claiming a team already held by another participant.
@@ -20,13 +21,14 @@ Auction Arena uses an **authoritative server architecture**. All mutable auction
    - `activeTeamIds` = teams currently claimed by participants. Only active teams participate in bidding and minimum-squad completion checks.
 4. **Live Auction (`START` -> `live` -> `result` -> `NEXT_LOT` -> `complete`)**:
    - Server runs a `1000ms` interval per active room while `phase === 'live'` (`TICK` action).
+   - `START` is additionally guarded server-side: the host must have claimed a franchise first (`HOST_TEAM_REQUIRED`), and `hasValidAuctionSetup` must pass (non-empty pool/teams, valid mode/clock/purse/retained settings — `INVALID_AUCTION_SETUP`). Guests hitting a guard get the `ERROR` message and the room stays in the lobby.
    - Every valid `BID` resets the countdown to `bidSeconds`. A team that already `PASS`ed on the current lot stays out for that lot until the next lot opens (`passedTeamIds` is per-lot).
    - **Smart Pass Resolution**: When a team `PASS`es (`PASS` action):
      - If `leaderId !== null` and every other eligible active team has passed (or cannot afford / has full squad), the lot resolves immediately as `SOLD` to `leaderId` without forcing players to sit through dead timer seconds.
      - If `leaderId === null` and every eligible active team has passed, the lot resolves immediately as `UNSOLD`.
    - When `phase === 'result'`, server schedules `NEXT_LOT` after `2600ms`.
    - **Host settings are changeable live** (`SET_MODE` / `CONFIGURE_PURSE` / `CONFIGURE_RETAINED_PRICES` / `CONFIGURE_CLOCK`, host-only at any phase; same-mode `SET_MODE` is a no-op). Semantics: clock applies immediately (current countdown shifts by the delta, custom `openSeconds`/`bidSeconds` clamp 3–60s); purse edits preserve spend (`remaining = newPurse − spent`, floored at 0); retained re-pricing and pool-size changes touch only unstarted lots (pool resize trims/extends the tail, preserving started lots and accelerated-round copies); switching mode resets to the lobby.
-   - **Sets, random draw & current-set roster**: Lots run set-by-set in official list order (`orderPool` groups by `getPlayerSetLabel` — official set code, normalised — or `Retained squad` for set-less retained players; pool order inside a set is preserved). The next player is **drawn randomly during the auction** at `START` and at each `NEXT_LOT` (`drawFromCurrentSet` picks uniformly from the still-unstarted players of the current set's remaining block and swaps them into the lot slot; the room seed advances per draw, and each room gets a random seed in `RoomManager.createRoom`). Teams can see exactly who is in the current set but not the draw order: `getCurrentSetInfo` returns the set's full roster with sold/unsold/current/remaining status, shown alphabetically in the Stage strip and the right-rail “Current set” panel. Mini (`mini-2027`) has 39 sets / 282 lots; Mega (`scratch`, full pool) has the same 39 sets plus a final 184-player `Retained squad` set (40 sets / 466 lots; Quick/Standard pool sizes sample subsets). `getAuctionSets` lists every set's lot range.
+   - **Sets, random draw & current-set roster**: Lots run set-by-set in official list order (`orderPool` groups by `getPlayerSetLabel` — official set code, normalised — or `Retained squad` for set-less retained players; pool order inside a set is preserved). The next player is **drawn randomly during the auction** at `START` and at each `NEXT_LOT` (`drawFromCurrentSet` picks uniformly from the still-unstarted players of the current set's remaining block and swaps them into the lot slot; the room seed advances per draw, and each room gets a random seed in `RoomManager.createRoom`). Teams can see exactly who is in the current set but not the draw order: `getCurrentSetInfo` returns the set's full roster with sold/unsold/current/remaining status, shown alphabetically only in the dedicated **Upcoming** tab/column (`upcoming-column` — not the Stage strip or right rail; see Mobile UI Notes). Mini (`mini-2027`) has 39 sets / 282 lots; Mega (`scratch`, full pool) has the same 39 sets plus a final 184-player `Retained squad` set (40 sets / 466 lots; Quick/Standard pool sizes sample subsets). `getAuctionSets` lists every set's lot range.
 5. **Reconnection & Persistence**:
    - Client stores `clientId` in `localStorage` (`auction_arena_client_id`) and display name (`auction_arena_player_name`).
    - On reconnect, `JOIN_ROOM` restores the user's host role and claimed franchise immediately.
@@ -35,6 +37,15 @@ Auction Arena uses an **authoritative server architecture**. All mutable auction
      - Session auto-join is **mount-only**; socket cleanup runs only on unmount.
      - Socket handlers ignore events from stale sockets (`wsRef.current !== ws`), so an old socket's `onclose` can never clear the new socket's timers or schedule a bogus reconnect.
      - `send()` on a dead socket triggers an immediate `JOIN_ROOM` reconnect (when a room is active) instead of silently swallowing the action.
+
+## Entry & Lobby Flows (layered, since 2026-12-12)
+
+The entry/lobby is a stepped flow, not one long form. All steps reuse the same WebSocket actions — this is presentation/flow only, the server protocol above is unchanged:
+
+- **Step 1 — `EntryScreen`**: host enters only a display name to create; guest enters only the 6-character room code to connect (name comes later). Client-side validation requires a non-empty host name / exactly-6-char code; a submit lock prevents double-submit while connecting.
+- **Host setup — `LobbyScreen` + `HostSetupSteps` + `LobbyProgress`**: `franchise → auction (mode/pool/purse/retained via `HostSettingsPanel`) → timer (clock presets/custom) → review → waiting`. The host's franchise claim (`SELECT_TEAM`) is required before `START` (server enforces this too).
+- **Player join — `LobbyScreen` + `PlayerJoinSteps`**: `name` (sends `SET_NAME`, lobby-only, ≤24 chars server-side) `→ franchise (`FranchisePicker`) → review → waiting`. Players joining mid-auction skip straight to the live room — these steps are lobby-phase only.
+- **Shared waiting lobby — `SharedWaitingLobby`** (both roles, final lobby step): Players / Settings / Rules tabs (`AuctionSettingsSummary` + read-only `HostSettingsPanel` for guests), online/claimed counts, copyable invite link + `navigator.share`, Leave, and (host only, franchise claimed) Start. Leaving the waiting lobby is not possible backwards into setup steps — use Leave/rejoin.
 
 ## Mobile Auction UI Notes
 - Segmented mobile tabs (Stage / Teams / Feed & Sales) apply below the `960px` desktop breakpoint; above it all three columns render together.
@@ -47,7 +58,9 @@ Auction Arena uses an **authoritative server architecture**. All mutable auction
 
 ### Client -> Server (`ClientMessage`)
 - `{ type: 'CREATE_ROOM', clientId, name }`
-- `{ type: 'JOIN_ROOM', roomCode, clientId, name }`
+- `{ type: 'JOIN_ROOM', roomCode, clientId, name, credential?: string }` *(credential required when reconnecting an existing participant — see Room Lifecycle)*
+- `{ type: 'SET_NAME', name }` *(lobby phase only)*
+- `{ type: 'LEAVE_ROOM' }` *(releases the claimed franchise unless leading the current lot, revokes the credential, closes the participant's sockets)*
 - `{ type: 'SELECT_TEAM', teamId: string | null }`
 - `{ type: 'SET_MODE', mode: AuctionMode }` *(Host only)*
 - `{ type: 'CONFIGURE_PURSE', settings: PurseSettings }` *(Host only)*
@@ -62,20 +75,41 @@ Auction Arena uses an **authoritative server architecture**. All mutable auction
 - `{ type: 'PING' }` *(keep-alive, answered with `PONG`)*
 
 ### Server -> Client (`ServerMessage`)
+- `{ type: 'PRIVATE_CREDENTIAL', roomCode, participantId, role: 'host' | 'participant', credential }` *(sent once, only to the socket that created/joined; never included in `ROOM_STATE` broadcasts)*
 - `{ type: 'ROOM_STATE', state: RoomState }`
-- `{ type: 'ERROR', code: string, message: string }`
+- `{ type: 'ERROR', code: string, message: string }` *(codes: `BAD_JSON`, `INVALID_CLIENT`, `INVALID_JOIN`, `ROOM_NOT_FOUND`, `AUTHENTICATION_FAILED`, `NOT_IN_ROOM`, `HOST_ONLY`, `HOST_TEAM_REQUIRED`, `INVALID_AUCTION_SETUP`, `INVALID_NAME`)*
 - `{ type: 'PONG' }`
 
 ## REST API (`/api`)
 - `GET /api/health` — returns `{ ok: true }`
 - `GET /api/rooms/:code` — returns room summary `{ roomCode, phase, mode, participantCount, claimedCount }` (404 if unknown)
+- `GET /api/stats` — aggregate server telemetry (no token needed, no identities): `{ bootTime, uptimeSeconds, totalConnections, activePlayers, activeSockets, activeRooms, matchesCompleted, messagesPerSecond, memoryUsageMB }`
+- `GET /api/stats?detail=1` — the above plus `rooms[]` live detail (`roomCode, phase, mode, lotIndex, leaderId, lastActivityAt, socketCount, participants[]` with `name, isHost, teamId, connected, joinedAt`). **Gated**: requires `Authorization: Bearer <ADMIN_TOKEN>` (or `X-Admin-Token`) when the `ADMIN_TOKEN` env var is set; when it is not set, detail is loopback-only (127.0.0.1/::1) so it works in local dev but cannot be enumerated publicly in prod. Unauthorised detail requests get `401`. Credential hashes/tokens and raw `clientId`s are never included.
 - Rooms are created and mutated exclusively over WebSocket; there is no `POST /api/rooms` endpoint.
+
+## Monitoring, Telemetry & Live Users
+
+Four complementary views — use whichever matches the question:
+
+| Question | Where | How |
+| --- | --- | --- |
+| Is the server up? How loaded is it right now? | `GET /api/stats` | `curl https://<domain>/api/stats` — uptime, connections, live players/rooms/sockets, completed matches, msg/s (5s rolling), RSS MB |
+| Who is live, in which room, on which team? | `GET /api/stats?detail=1` | `curl -H "Authorization: Bearer $ADMIN_TOKEN" "https://<domain>/api/stats?detail=1"` (locally with no `ADMIN_TOKEN` set, loopback works without a header) |
+| Is it healthy over time / should I restart? | Platform logs | A `[METRIC] active_players=… active_rooms=… msg_per_sec=… rss_mb=…` line is logged at most once a minute **and only while players are connected** (`ServerTelemetry.logIfActive` in `server/telemetry.ts`, driven by a 60s timer in `server/index.ts`); the boot line is `Auction Arena multiplayer server listening on …` |
+| How many distinct people/devices use the app, sessions, funnels? | PostHog dashboard (your project) | Client `posthog-js` autocapture + pageview + performance, plus custom events below |
+| Why did the UI crash? | Sentry dashboard (your project) | `@sentry/react` `ErrorBoundary`; `@sentry/node` on the server when `SENTRY_DSN` is set at runtime |
+
+**Server telemetry (`server/telemetry.ts`, owned by `RoomManager`)**: `connectionOpened()` on every WS connect, `messageReceived()` on every inbound WS message (incl. `PING`), `matchCompleted()` when a room's phase transitions into `complete` (from both client actions and the lot timers). `activePlayers` counts participants with `connected: true` across all rooms; `activeSockets` counts raw sockets (one participant can hold several). All counters are in-memory — a restart resets them with the rooms.
+
+**Client monitoring (`src/monitoring.ts`)**: `initializeMonitoring()` is called in `src/main.tsx` and the app is wrapped in `MonitoringBoundary`. Both SDKs are **lazy-loaded and fail-closed**: with no keys configured, no monitoring code ships in the bundle at all; with keys, the SDKs load as separate chunks that must never break create/join/play. Custom PostHog events (no names, codes, or credentials): `room_created` / `room_joined` (`{role}`), `auction_started`, `room_left`, `room_error` (`{code}`), `socket_reconnect_scheduled` — enough for a pageview → joined → started funnel. The production `Dockerfile` declares `ARG POSTHOG_KEY/POSTHOG_HOST/SENTRY_DSN` in its build stage so those build-time keys can be passed in (`docker build --build-arg …` or same-named platform service variables); `ADMIN_TOKEN` is runtime-only and is never a build arg.
+
+**Env vars** (see DEPLOYMENT.md for the full table; non-technical step-by-step setup in [`MONITORING-SETUP.md`](MONITORING-SETUP.md)): `POSTHOG_KEY` / `POSTHOG_HOST` and the client half of `SENTRY_DSN` are **build-time** — `vite.config.ts` inlines them via `define` (`loadEnv(..., '')`, so *not* `VITE_`-prefixed), meaning they must be present when `npm run build` runs; setting them only at runtime does nothing until a rebuild. `SENTRY_DSN` is additionally read by the server at runtime. `ADMIN_TOKEN` is runtime-only.
 
 ## Dev & Production
 - **Dev** (`npm run dev`, `scripts/dev.mjs`): starts the Node multiplayer server on `PORT=3001` and Vite on `0.0.0.0:5173`. Vite proxies `/api` and `/ws` to `http://127.0.0.1:3001`, so same-origin WebSocket works across LAN/mobile devices.
 - **Prod** (`npm run server`): `server/index.ts` serves the built `dist/` static assets plus `/api/*` and `/ws`. Run `npm run build` first.
 - **Runtime**: Node ≥ 22 (server executes TypeScript via `--experimental-strip-types`; see `.node-version`). Server-graph imports (`server/`, `src/domain/`, `src/data/`) must use explicit `.ts` extensions — Node ESM does not resolve extensionless paths like Vite.
-- **Cleanup**: idle rooms (no sockets for 6h) are pruned automatically; the server process handles `SIGINT`/`SIGTERM` to shut down child servers cleanly.
+- **Cleanup**: idle rooms (no sockets for 6h) are pruned automatically (10-minute sweep). Signal handling lives in `scripts/dev.mjs` only (it `SIGTERM`s its server+Vite children on `SIGINT`/`SIGTERM`); the production `server/index.ts` installs no signal handler — platforms stop it with `SIGTERM` and the process exits, dropping in-memory rooms as designed. `RoomManager.dispose()` clears room timers/cleanup interval (used by tests).
 
 ## Deployment Topology
 - The app deploys as **one long-lived Node process** serving frontend + `/api` + `/ws` on `$PORT` (default 3001). See [`DEPLOYMENT.md`](DEPLOYMENT.md) for the full plan (Railway recommended; Fly.io via the committed `Dockerfile`; Render; VPS).
@@ -85,6 +119,21 @@ Auction Arena uses an **authoritative server architecture**. All mutable auction
 - **CI/CD**: `.github/workflows/deploy-railway.yml` runs tests + build on push to `main` and, only if green, deploys via the Railway CLI (`railway up`, needs the `RAILWAY_TOKEN` secret). Disable Railway's native GitHub auto-deploy when using the workflow, or pushes will deploy twice. Setup/troubleshooting: [`DEPLOYMENT.md`](DEPLOYMENT.md) → “CI/CD”.
 
 ## Changelog
+
+### 2026-12-12 — Telemetry wired up (foundation commit was dead code)
+- The monitoring foundation commit (`faca476`) added `server/telemetry.ts` + `src/monitoring.ts` and the PostHog/Sentry deps but **never wired them in** — nothing imported `ServerTelemetry`, and `main.tsx` never called `initializeMonitoring()`, so no telemetry actually flowed. (Locally the build also failed until `npm install`/`npm ci` was re-run, since `node_modules` predated the new deps.)
+- Server: `RoomManager` now owns a `ServerTelemetry` (connections, inbound messages, completions on entering `complete`), exposes `getTelemetrySnapshot()` / `getLiveSnapshot()`, and `server/index.ts` serves `GET /api/stats` (aggregate public; `?detail=1` live rooms/users gated by `ADMIN_TOKEN`, loopback-only when unset), emits the throttled `[METRIC]` log line, and optionally inits `@sentry/node` when `SENTRY_DSN` is set. See “Monitoring, Telemetry & Live Users”.
+- Client: `main.tsx` calls `initializeMonitoring()` and wraps the app in `MonitoringBoundary`; `useMultiplayerRoom` emits `room_created`/`room_joined`/`room_left`/`room_error`/`socket_reconnect_scheduled`. SDKs are dynamic-imported so unset keys ship zero monitoring code and set keys load as lazy chunks (main bundle unchanged). New `tests/telemetry.test.ts`. Tests: 31 passing; production build passes (with and without dummy monitoring keys).
+
+### 2026-12-12 — Layered multiplayer lobby flows + per-room credentials
+- Entry is now stepped: `EntryScreen` (host name-only / guest code-only) → `LobbyScreen` host steps (`HostSetupSteps`: franchise → auction → timer → review) or player steps (`PlayerJoinSteps`: name → franchise → review) → `SharedWaitingLobby` (Players/Settings/Rules, invite share, host Start). New components: `HostSetupSteps`, `PlayerJoinSteps`, `LobbyProgress`, `FranchisePicker`, `AuctionSettingsSummary`, `SharedWaitingLobby`.
+- Server/client credential auth: `PRIVATE_CREDENTIAL` handshake, SHA-256-hashed server-side, `credential` on `JOIN_ROOM` reconnects, `SET_NAME` (lobby-only name correction) and `LEAVE_ROOM` (release + revoke) messages, host-franchise and valid-setup guards on `START`. Tests grew to cover impersonation, leave/revoke, disconnect-claim retention, and host non-transfer.
+
+### 2026-12-11 — IPL 2027 PBKS/GT trade data update
+- `src/data/ipl2027.json` refreshed for the PBKS/GT trades (data-only; pool/retained/scoring derivations unchanged).
+
+### 2026-12-11 — Mobile navigation tab icons
+- `src/styles.css` only: fixed-size (18px tab / 20px icon-action) SVG icons in mobile section/auction tabs and top-bar icon buttons, 44px touch targets preserved, no layout or behaviour change.
 
 ### 2026-12-10 — Mobile spacing and icon sizing polish
 - Refined entry, lobby, and live-auction spacing for phone widths; made top-bar controls wrap instead of crowding, improved tab readability, and enlarged icon-only tap targets while keeping every existing action and view available. No auction behavior or features changed.

@@ -1,8 +1,11 @@
 import { createServer } from 'node:http'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import type { IncomingMessage } from 'node:http'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
+import * as Sentry from '@sentry/node'
 import { RoomManager } from './roomManager.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -21,14 +24,44 @@ const MIME_TYPES: Record<string, string> = {
   '.woff': 'font/woff',
 }
 
-export function createAuctionServer() {
+function tokensMatch(supplied: string, expected: string): boolean {
+  // Hash both sides so timingSafeEqual always compares equal-length buffers.
+  const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest()
+  const a = digest(supplied), b = digest(expected)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+export type AuctionServerOptions = {
+  /** Token required for /api/stats?detail=1. Defaults to $ADMIN_TOKEN. */
+  adminToken?: string
+}
+
+export function createAuctionServer(options: AuctionServerOptions = {}) {
   const manager = new RoomManager()
+  const adminToken = options.adminToken ?? process.env.ADMIN_TOKEN ?? ''
+
+  // Optional server-side error reporting; fail-closed like the client SDK.
+  if (process.env.SENTRY_DSN) {
+    try { Sentry.init({ dsn: process.env.SENTRY_DSN }) } catch { /* monitoring is optional */ }
+  }
+
+  function isStatsDetailAuthorized(req: IncomingMessage): boolean {
+    if (adminToken) {
+      const header = req.headers.authorization ?? ''
+      const supplied = header.startsWith('Bearer ') ? header.slice(7) : (req.headers['x-admin-token'] as string | undefined) ?? ''
+      return supplied.length > 0 && tokensMatch(supplied, adminToken)
+    }
+    // No token configured: detail is loopback-only (local dev / platform
+    // healthchecks from the same host), never publicly enumerable.
+    const remote = req.socket.remoteAddress ?? ''
+    return remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1'
+  }
 
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
     res.setHeader('Access-Control-Allow-Origin', '*')
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Admin-Token')
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204)
@@ -39,6 +72,19 @@ export function createAuctionServer() {
     if (req.method === 'GET' && url.pathname === '/api/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ ok: true }))
+      return
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/stats') {
+      const wantsDetail = url.searchParams.get('detail') === '1'
+      if (wantsDetail && !isStatsDetailAuthorized(req)) {
+        res.writeHead(401, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'Admin token required for live-room detail. Set ADMIN_TOKEN on the server and send Authorization: Bearer <token>.' }))
+        return
+      }
+      const snapshot = manager.getTelemetrySnapshot()
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(wantsDetail ? { ...snapshot, rooms: manager.getLiveSnapshot() } : snapshot))
       return
     }
 
@@ -77,6 +123,7 @@ export function createAuctionServer() {
   const wss = new WebSocketServer({ server, path: '/ws' })
 
   wss.on('connection', ws => {
+    manager.telemetry.connectionOpened()
     ws.on('message', data => {
       manager.handleMessage(ws, data.toString())
     })
@@ -84,6 +131,11 @@ export function createAuctionServer() {
       manager.handleDisconnect(ws)
     })
   })
+
+  // [METRIC] log line at most once a minute, and only while players are live.
+  const metricLogTimer = setInterval(() => manager.logTelemetry(), 60_000)
+  metricLogTimer.unref?.()
+  server.on('close', () => clearInterval(metricLogTimer))
 
   return { server, wss, manager }
 }

@@ -3,6 +3,7 @@ import type { WebSocket } from 'ws'
 import { MINIMUM_SCRATCH_PURSE, RETAINED_PRICE_FLOOR } from '../src/data/ipl2027.ts'
 import { createInitialRoomState, reducer } from '../src/domain/auction.ts'
 import type { ClientMessage, RoomState, ServerMessage } from '../src/domain/types.ts'
+import { ServerTelemetry } from './telemetry.ts'
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 const RESULT_REVEAL_MS = 2600
@@ -102,6 +103,7 @@ function send(ws: WebSocket, message: ServerMessage) {
 }
 
 export class RoomManager {
+  readonly telemetry = new ServerTelemetry()
   private rooms = new Map<string, RoomRecord>()
   private socketMeta = new WeakMap<WebSocket, SocketMeta>()
   private cleanupInterval: ReturnType<typeof setInterval> | null = null
@@ -137,6 +139,58 @@ export class RoomManager {
     }
   }
 
+  private liveCounts() {
+    let activePlayers = 0
+    let activeSockets = 0
+    for (const room of this.rooms.values()) {
+      activePlayers += room.state.participants.filter(p => p.connected).length
+      for (const sockets of room.sockets.values()) activeSockets += sockets.size
+    }
+    return { activePlayers, activeSockets, activeRooms: this.rooms.size }
+  }
+
+  /** Aggregate counters only - safe to expose without a token (see /api/stats). */
+  getTelemetrySnapshot() {
+    const counts = this.liveCounts()
+    return { ...this.telemetry.snapshot(counts.activePlayers, counts.activeRooms), activeSockets: counts.activeSockets }
+  }
+
+  /**
+   * Operator view of live rooms/users for /api/stats?detail=1. Intentionally
+   * excludes credential hashes and raw clientIds (participant names/teams are
+   * already visible to everyone in the room; this just aggregates them).
+   */
+  getLiveSnapshot() {
+    return [...this.rooms.values()]
+      .sort((a, b) => a.lastActivityAt - b.lastActivityAt)
+      .map(room => ({
+        roomCode: room.state.roomCode,
+        phase: room.state.phase,
+        mode: room.state.mode,
+        lotIndex: room.state.lotIndex,
+        leaderId: room.state.leaderId,
+        lastActivityAt: new Date(room.lastActivityAt).toISOString(),
+        socketCount: [...room.sockets.values()].reduce((sum, set) => sum + set.size, 0),
+        participants: room.state.participants.map(p => ({
+          name: p.name,
+          isHost: p.isHost,
+          teamId: p.teamId,
+          connected: p.connected,
+          joinedAt: new Date(p.joinedAt).toISOString(),
+        })),
+      }))
+  }
+
+  /** Throttled [METRIC] log line (60s, skipped when nobody is connected). */
+  logTelemetry() {
+    const counts = this.liveCounts()
+    this.telemetry.logIfActive(counts.activePlayers, counts.activeRooms)
+  }
+
+  private notePhaseTransition(phaseBefore: RoomState['phase'], room: RoomRecord) {
+    if (phaseBefore !== 'complete' && room.state.phase === 'complete') this.telemetry.matchCompleted()
+  }
+
   private createRoom(hostId: string, hostName: string): { state: RoomState; credential: string } {
     const cleanHostId = hostId.trim()
     const hostCredential = issueCredential()
@@ -166,6 +220,7 @@ export class RoomManager {
   }
 
   handleMessage(ws: WebSocket, raw: string) {
+    this.telemetry.messageReceived()
     let msg: ClientMessage
     try {
       const parsed: unknown = JSON.parse(raw)
@@ -303,6 +358,7 @@ export class RoomManager {
       return
     }
 
+    const phaseBefore = room.state.phase
     switch (msg.type) {
       case 'LEAVE_ROOM': {
         const participant = room.state.participants.find(p => p.id === clientId)
@@ -370,6 +426,7 @@ export class RoomManager {
         break
     }
 
+    this.notePhaseTransition(phaseBefore, room)
     this.syncTimers(room)
     this.broadcast(room)
   }
@@ -458,7 +515,9 @@ export class RoomManager {
             this.syncTimers(room)
             return
           }
+          const phaseBeforeTick = room.state.phase
           room.state = reducer(room.state, { type: 'TICK' })
+          this.notePhaseTransition(phaseBeforeTick, room)
           this.syncTimers(room)
           this.broadcast(room)
         }, 1000)
@@ -475,7 +534,9 @@ export class RoomManager {
         room.resultTimer = setTimeout(() => {
           room.resultTimer = null
           if (room.state.phase !== 'result') return
+          const phaseBeforeAdvance = room.state.phase
           room.state = reducer(room.state, { type: 'NEXT_LOT' })
+          this.notePhaseTransition(phaseBeforeAdvance, room)
           this.syncTimers(room)
           this.broadcast(room)
         }, RESULT_REVEAL_MS)

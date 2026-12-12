@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ClientMessage, RoomState, ServerMessage } from '../domain/types.ts'
+import { trackEvent } from '../monitoring.ts'
 
 const CLIENT_ID_KEY = 'auction_arena_client_id'
 const PLAYER_NAME_KEY = 'auction_arena_player_name'
@@ -170,6 +171,7 @@ export function useMultiplayerRoom() {
               if (msg.participantId === clientId) {
                 saveCredential(msg.roomCode, msg.participantId, msg.credential)
                 activeRoomRef.current = { roomCode: msg.roomCode, name: playerNameRef.current }
+                trackEvent(msg.role === 'host' ? 'room_created' : 'room_joined', { role: msg.role })
               }
             } else if (msg.type === 'ROOM_STATE') {
               setRoomState(msg.state)
@@ -186,6 +188,7 @@ export function useMultiplayerRoom() {
                 // Ignore storage failures
               }
             } else if (msg.type === 'ERROR') {
+              trackEvent('room_error', { code: msg.code })
               setError(msg.message)
               if (msg.code === 'AUTHENTICATION_FAILED') {
                 const failedRoomCode = activeRoomRef.current?.roomCode ??
@@ -240,6 +243,7 @@ export function useMultiplayerRoom() {
           }
           const active = activeRoomRef.current
           if (active) {
+            trackEvent('socket_reconnect_scheduled')
             setStatus('reconnecting')
             reconnectTimerRef.current = window.setTimeout(() => {
               connectAndSend(
@@ -331,6 +335,7 @@ export function useMultiplayerRoom() {
   )
 
   const leaveRoom = useCallback(() => {
+    trackEvent('room_left')
     manualLeaveRef.current = true
     clearTimers()
     const socket = wsRef.current
@@ -383,6 +388,7 @@ export function useMultiplayerRoom() {
         }
         return
       }
+      if (message.type === 'START') trackEvent('auction_started')
       ws.send(JSON.stringify(message))
     },
     [clientId, connectAndSend],

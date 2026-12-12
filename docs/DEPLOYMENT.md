@@ -42,7 +42,7 @@ Phone / laptop browser
 ┌─────────────────────────────────────────────┐
 │  One Node 22 process  (server/index.ts)     │
 │  ├── serves dist/ (static frontend)         │
-│  ├── GET /api/health, /api/rooms/:code      │
+│  ├── GET /api/health, /api/rooms/:code, /api/stats │
 │  └── WebSocketServer /ws → RoomManager      │
 │        └── in-memory rooms + 1s tick timers │
 └─────────────────────────────────────────────┘
@@ -70,6 +70,22 @@ TLS termination (Railway/Render/Fly/Caddy) works with no code change.
 6. **Port from env.** Platform sets `$PORT` (Railway/Render/Fly); the server
    already reads `PORT`/`HOST` (defaults `3001`/`0.0.0.0`). No code change needed.
 
+## Environment variables
+
+> **New to monitoring?** Follow the plain-English, click-by-click guide in
+> [`MONITORING-SETUP.md`](MONITORING-SETUP.md) (PostHog + Sentry + `ADMIN_TOKEN` +
+> Railway variables + uptime watchdog + verification). This section is the
+> developer reference version of the same setup.
+
+| Var | When | Required? | Notes |
+| --- | --- | --- | --- |
+| `PORT` (default `3001`), `HOST` (default `0.0.0.0`) | Runtime | No (platform sets `PORT`) | Read by `server/index.ts` |
+| `ADMIN_TOKEN` | Runtime | Recommended in prod | Gates `GET /api/stats?detail=1` (live rooms/users). Send as `Authorization: Bearer <token>` or `X-Admin-Token`. If unset, detail is **loopback-only** — fine locally, but remote checks will 401. Aggregate `/api/stats` (counts only) needs no token either way |
+| `POSTHOG_KEY`, `POSTHOG_HOST` | **Build time** | No (monitoring off when unset) | Inlined into the frontend bundle by `vite.config.ts` `define` at `npm run build`. Setting them only as runtime vars does nothing — they must be present during the build, and changing them requires a rebuild/redeploy. The `Dockerfile` build stage declares `ARG POSTHOG_KEY/POSTHOG_HOST/SENTRY_DSN`, so Railway service variables of the same names (or `docker build --build-arg POSTHOG_KEY=…`) reach the build. Unset ⇒ no PostHog code ships at all |
+| `SENTRY_DSN` | **Build time + runtime** | No | Same var, both sides: build-time for the browser SDK (`@sentry/react`), runtime for the server SDK (`@sentry/node`, init in `server/index.ts`). For Railway-with-Dockerfile deploys, set it in both places so the image build sees it and the running process sees it |
+
+The keys are *not* `VITE_`-prefixed — `vite.config.ts` uses `loadEnv(mode, cwd, '')`. Monitoring is fail-closed everywhere: missing keys, blocked SDKs, or ad-blockers never affect room creation, bidding, or chat.
+
 ## Option A — Railway (recommended, least setup)
 
 1. Push this repo to GitHub (Railway deploys from Git).
@@ -90,7 +106,13 @@ alive. If the service sleeps/restarts, active rooms are lost (constraint #5).
 
 A production `Dockerfile` + `.dockerignore` are committed at the repo root
 (multi-stage: build `dist/`, runtime copies only `server/`, `src/domain/`,
-`src/data/`, `dist/`, and production deps `ws`).
+`src/data/`, `dist/`, and production dependencies — `ws` plus `@sentry/node`
+for the optional server error reporting). Note the build stage runs
+`npm run build` inside the image and declares `ARG POSTHOG_KEY`,
+`ARG POSTHOG_HOST`, `ARG SENTRY_DSN`: pass build-time monitoring keys as
+build args (`docker build --build-arg POSTHOG_KEY=phc_… .`, or same-named
+Railway service variables), or the deployed bundle ships with client
+monitoring off. `ADMIN_TOKEN` is runtime-only and must never be a build arg.
 
 ```bash
 fly launch --no-deploy          # uses ./Dockerfile; name the app, region near you
@@ -120,7 +142,9 @@ always-on instance for real games.
 
 1. Node 22+, `git clone`, `npm ci`, `npm run build`.
 2. Run under systemd: `PORT=3001 HOST=0.0.0.0 node --experimental-strip-types server/index.ts`
-   (restart on failure, start on boot).
+   (restart on failure, start on boot). Put runtime vars (`ADMIN_TOKEN`,
+   `SENTRY_DSN`) in the unit's `Environment=` lines; build-time monitoring keys
+   must be set before `npm run build` (see *Environment variables*).
 3. Put Caddy (automatic HTTPS) or Nginx+TLS in front, proxying `/ws` (WebSocket
    upgrade) and `/` to `127.0.0.1:3001`. Example Caddyfile:
 
@@ -187,7 +211,7 @@ push to main ──► Test & Build job (npm ci → npm test → npm run build)
 
 ## Pre-deploy checklist
 
-- [ ] `npm test` passes (14 tests: auction engine + multiplayer guardrails)
+- [ ] `npm test` passes (31 tests: auction engine + multiplayer/credential guardrails + telemetry/`/api/stats`)
 - [ ] `npm run build` passes (type-check + Vite build)
 - [ ] Production mode smoke-tested locally: `npm run build && npm run server`,
       open `http://localhost:3001`, create a room, join from a second
@@ -198,7 +222,7 @@ push to main ──► Test & Build job (npm ci → npm test → npm run build)
 
 ## Post-deploy smoke test (do all of these on the public URL)
 
-1. `https://<domain>/api/health` returns `{"ok": true}`.
+1. `https://<domain>/api/health` returns `{"ok": true}`, and `https://<domain>/api/stats` returns the aggregate counters (`activeRooms`, `activePlayers`, `uptimeSeconds`, …). With `ADMIN_TOKEN` (or a loopback call when unset), `GET /api/stats?detail=1` additionally lists live rooms/users; without a required token it must return `401`.
 2. On a phone **on mobile data (different network)**: open the site, create a room.
 3. From a second device: open the invite link (`?room=CODE`), join, claim a
    different franchise in the lobby.
@@ -210,8 +234,26 @@ push to main ──► Test & Build job (npm ci → npm test → npm run build)
 
 ## Operations
 
+- **Live telemetry (start here):**
+  - Aggregate (no token, no identities): `curl https://<domain>/api/stats`
+    → `bootTime, uptimeSeconds, totalConnections, activePlayers, activeSockets,
+    activeRooms, matchesCompleted, messagesPerSecond, memoryUsageMB`.
+  - Live rooms & users: `curl -H "Authorization: Bearer $ADMIN_TOKEN" "https://<domain>/api/stats?detail=1"`
+    → per-room `phase/mode/lotIndex/leaderId/lastActivityAt/socketCount` and
+    `participants[]` (`name, isHost, teamId, connected, joinedAt`). Credentials,
+    credential hashes, and raw client IDs are never exposed. With no
+    `ADMIN_TOKEN` configured, detail works from loopback only (local checks).
 - **Logs:** platform log stream shows `Auction Arena multiplayer server listening…`
-  on boot; per-room errors are returned to clients as `ERROR` WS messages.
+  on boot, then a `[METRIC] active_players=… active_rooms=… msg_per_sec=… rss_mb=…`
+  line at most once a minute while players are connected (silent when idle);
+  per-room errors are returned to clients as `ERROR` WS messages.
+- **Product analytics / errors (optional, key-gated):** with `POSTHOG_KEY` set at
+  build time, distinct users/sessions/funnels and the `room_created` /
+  `room_joined` / `room_left` / `room_error` / `socket_reconnect_scheduled`
+  events appear in your PostHog project; with `SENTRY_DSN` set, browser errors
+  (via the app `ErrorBoundary`) and server errors appear in your Sentry project.
+  Unset keys ship no monitoring code and change nothing else. See
+  [`ARCHITECTURE.md`](ARCHITECTURE.md) → *Monitoring, Telemetry & Live Users*.
 - **Rollback:** redeploy the previous Git commit (Railway/Fly keep prior images;
   VPS: `git checkout <prev>` + rebuild + restart). Active rooms are lost either
   way — see constraint #5.

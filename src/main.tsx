@@ -4,6 +4,9 @@ import App from './App'
 import './styles.css'
 import './flags.css'
 import { applyTheme } from './hooks/useTheme.ts'
+import { initializeMonitoring, MonitoringBoundary } from './monitoring.ts'
+
+initializeMonitoring()
 
 try {
   const saved = window.localStorage.getItem('auction_arena_theme')
@@ -19,6 +22,6 @@ try {
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode><App /></React.StrictMode>,
+  <React.StrictMode><MonitoringBoundary><App /></MonitoringBoundary></React.StrictMode>,
 )
 
