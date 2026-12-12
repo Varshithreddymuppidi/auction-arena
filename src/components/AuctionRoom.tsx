@@ -1113,27 +1113,6 @@ export function AuctionRoom({
                 )}
               </section>
 
-              <div className="mobile-inline-bids">
-                <span className="eyebrow">Recent bids</span>
-                {recent.length ? (
-                  <div className="inline-bid-chips">
-                    {recent.map((entry, idx) => {
-                      const t = getTeam(state, entry.teamId)
-                      if (!t) return null
-                      return (
-                        <span key={`${entry.at}-${idx}`} className="inline-bid-chip">
-                          <TeamBadge team={t} size="small" />
-                          <b>{t.short}</b>
-                          <small>{moneyExact(entry.amount)}</small>
-                        </span>
-                      )
-                    })}
-                  </div>
-                ) : (
-                  <span className="muted-line">No bids placed yet on this lot.</span>
-                )}
-              </div>
-
               <div className="desktop-chat-slot">
                 <RoomChat messages={state.messages} teams={state.teams} onSend={text => send({ type: 'CHAT', text })} />
               </div>
