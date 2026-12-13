@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { serveMeme } from './memes.ts'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -98,6 +99,11 @@ export function createAuctionServer(options: AuctionServerOptions = {}) {
       }
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify(summary))
+      return
+    }
+
+    if (url.pathname.startsWith('/memes/')) {
+      serveMeme(req, res, DIST_DIR, url.pathname)
       return
     }
 

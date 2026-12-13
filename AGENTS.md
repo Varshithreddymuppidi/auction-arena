@@ -51,3 +51,7 @@ Auction Arena is a **real-time multiplayer IPL player auction web app** built pr
 - `docs/ARCHITECTURE.md` — Architecture, protocol specification, mobile UI notes, and changelog.
 - `docs/DEPLOYMENT.md` — Deployment plan (why not Vercel; Railway/Fly/Render/VPS options, constraints, checklists).
 - `Dockerfile` / `.dockerignore` / `.node-version` — Production container (Node 22) and runtime pin.
+
+## Final reactions
+
+The complete phase lazy-loads AuctionResults and RankMeme. Preserve getAuctionAnalytics order and averageRating. Use src/domain/rankMemes.ts for reaction slots and licensed local MP4 files under public/memes/. Run node --experimental-strip-types scripts/check-results.mjs after building with Playwright Chromium available.

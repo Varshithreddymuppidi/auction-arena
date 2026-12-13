@@ -174,3 +174,20 @@ Four complementary views — use whichever matches the question:
 - `src/hooks/useMultiplayerRoom.ts`: fixed fresh-device race where first-time name save closed the just-opened socket (see hook invariants above). Verified end-to-end in headless Chromium with fresh profiles at a mobile viewport: guest join → claim franchise → host start → guest bid.
 - `src/components/AuctionRoom.tsx`: mobile Stage tab now also shows the right rail (room feed, latest sales, top buys).
 - Deployment: added `docs/DEPLOYMENT.md`, `Dockerfile`, `.dockerignore`, `.node-version` (Node 22). Docker image smoke-tested (health, static bundle, WS room creation). All 14 tests pass; production build passes.
+
+## Final rank reactions
+
+AuctionRoom lazy-loads AuctionResults only at completion. RankMeme uses the shared analytics team order, including existing tie breaks, and shows the local participant?s team first. Spectators start on the highest ranked team. One keyed player is mounted at a time. Switching pauses the old clip and starts muted where allowed. Reduced motion disables autoplay and the winner animation. Text reactions remain available without assets. Sharing uses only the team, place, team count, average rating, caption and home URL.
+
+Supply licensed MP4s under public/memes/ and rebuild. The matching Instagram reference IDs are listed for editorial context only.
+
+| File | Reference |
+| --- | --- |
+| first.mp4 | DMrToBD0C9G |
+| second.mp4 | DagC5BchO9A |
+| middle.mp4 | DB_LJ2RtEyA |
+| third-last.mp4 | DSsY6k7jaYE |
+| second-last.mp4 | DEUPIYhBbyE |
+| last.mp4 | C1HYLejt4zA |
+
+server/memes.ts streams local files with byte ranges and returns 404 for missing clips. No additional multiplayer messages or server ranking data are used. For a solo auction the participant wins. Two participants receive first and last. Run node --experimental-strip-types scripts/check-results.mjs after the production build for responsive layout and playback checks. The test accepts PLAYWRIGHT_MODULE as a module specifier for an existing Playwright installation and uses synthetic media.
