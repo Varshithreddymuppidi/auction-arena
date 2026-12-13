@@ -26,6 +26,10 @@ import {
 } from '../src/domain/auction.ts'
 import type { Player, PurseSettings, RoomState } from '../src/domain/types.ts'
 
+function finishIntroduction(state: RoomState): RoomState {
+  return reducer(state, { type: 'FINISH_INTRODUCTION', now: state.introduction?.endsAt })
+}
+
 function twoPlayerLiveState(player: Player, cskPurse = 60, miPurse = 60): RoomState {
   let state = createInitialRoomState({ roomCode: 'TEST01', hostId: 'host-1', hostName: 'Host', seed: 1234 })
   state = reducer(state, { type: 'JOIN_PARTICIPANT', participantId: 'guest-1', name: 'Friend' })
@@ -35,6 +39,7 @@ function twoPlayerLiveState(player: Player, cskPurse = 60, miPurse = 60): RoomSt
   return {
     ...state,
     phase: 'live',
+    introduction: undefined,
     players: [player],
     lotIndex: 0,
     teams: state.teams.map(team => {
@@ -355,22 +360,22 @@ describe('live host settings, late claims, and next-set preview', () => {
       .sort()
     expect(queuedBa1).toEqual(officialBa1)
 
-    // Mega (scratch): same 39 sets plus the 184 retained players as one final set.
+    // Scratch starts with the marquee blocks, followed by regular sets.
     const megaSets = getAuctionSets(miniInitial)
     expect(miniInitial.players).toHaveLength(466)
-    expect(megaSets).toHaveLength(40)
+    expect(megaSets.slice(0, 4).map(set => set.label)).toEqual(['MI1', 'MI2', 'MO1', 'MO2'])
     expect(megaSets.reduce((sum, set) => sum + set.count, 0)).toBe(466)
-    expect(megaSets.at(-1)).toMatchObject({ label: 'Retained squad', count: 184 })
+    expect(megaSets.every(set => set.count <= 8)).toBe(true)
 
     // Once started, the opening lot is drawn from the first set.
     let live = reducer(miniInitial, { type: 'SELECT_TEAM', participantId: 'host-1', teamId: 'csk' })
     live = reducer(live, { type: 'START', actorId: 'host-1' })
-    expect(getPlayerSetLabel(getCurrentPlayer(live)!)).toBe('BA1')
+    expect(getPlayerSetLabel(getCurrentPlayer(live)!)).toBe('MI1')
     expect(getPlayerPhaseLabel(getCurrentPlayer(live)!)).toBeDefined()
   })
 
   it('draws each lot at random from the remaining players of the current set during the auction', () => {
-    let state = createInitialRoomState({ roomCode: 'DRAW01', hostId: 'host-1', hostName: 'Host', seed: 777 })
+    let state = createInitialRoomState({ roomCode: 'DRAW01', hostId: 'host-1', hostName: 'Host', seed: 777, mode: 'mini-2027' })
     state = reducer(state, { type: 'JOIN_PARTICIPANT', participantId: 'guest-1', name: 'Friend' })
     state = reducer(state, { type: 'SELECT_TEAM', participantId: 'host-1', teamId: 'csk' })
     state = reducer(state, { type: 'SELECT_TEAM', participantId: 'guest-1', teamId: 'mi' })
@@ -387,6 +392,7 @@ describe('live host settings, late claims, and next-set preview', () => {
       [...ba1Ids].sort(),
     )
 
+    state = finishIntroduction(state)
     // Settle the first lot unsold, then advance: the next lot is drawn at
     // advance time from the players still remaining in BA1.
     state = reducer({ ...state, seconds: 1 }, { type: 'TICK' })
@@ -406,15 +412,16 @@ describe('live host settings, late claims, and next-set preview', () => {
     state = reducer(state, { type: 'SELECT_TEAM', participantId: 'host-1', teamId: 'csk' })
     state = reducer(state, { type: 'START', actorId: 'host-1' })
 
+    state = finishIntroduction(state)
     const before = getCurrentSetInfo(state)
-    expect(before.label).toBe('BA1')
+    expect(before.label).toBe('MI1')
     expect(before.currentPlayer?.id).toBe(getCurrentPlayer(state)!.id)
     expect(before.players.find(entry => entry.status === 'current')?.player.id).toBe(before.currentPlayer?.id)
     expect(before.remainingCount).toBe(before.totalCount - 1)
 
     state = reducer({ ...state, seconds: 1 }, { type: 'TICK' })
     const after = getCurrentSetInfo(state)
-    expect(after.label).toBe('BA1')
+    expect(after.label).toBe('MI1')
     expect(after.unsoldCount).toBe(1)
     expect(after.players.find(entry => entry.status === 'unsold')?.player.id).toBe(before.currentPlayer?.id)
     expect(after.remainingCount).toBe(after.totalCount - 1)

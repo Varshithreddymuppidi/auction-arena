@@ -1,3 +1,4 @@
+import type { SetIntroduction } from './setIntroduction.ts'
 import type { ChatMessage } from './auctionFeed.ts'
 
 export type PlayerRole = 'Batter' | 'Bowler' | 'All-rounder' | 'WK-Batter' | 'Unknown'
@@ -103,6 +104,8 @@ export type RoomState = {
   teams: Team[]
   players: Player[]
   phase: 'lobby' | 'live' | 'paused' | 'result' | 'complete'
+  introduction?: SetIntroduction
+  serverTime?: number
   lotIndex: number
   currentBid: number
   leaderId: string | null
@@ -138,6 +141,7 @@ export type Action =
   | { type: 'BID'; actorId: string; now?: number }
   | { type: 'PASS'; actorId: string; now?: number }
   | { type: 'CHAT'; actorId: string; text: string; now?: number }
+  | { type: 'FINISH_INTRODUCTION'; now?: number }
   | { type: 'TICK'; now?: number }
   | { type: 'NEXT_LOT'; now?: number }
   | { type: 'CLEAR_ANNOUNCEMENT' }

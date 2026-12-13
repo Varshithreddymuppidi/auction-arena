@@ -1,3 +1,5 @@
+import { allocateMiniSets, allocateScratchSets, isMarqueeSet, officialSetCode } from '../data/auctionSets.ts'
+import { SET_INTRO_DURATION_MS } from './setIntroduction.ts'
 import { CLOCK_PRESETS, DEFAULT_PURSE_SETTINGS, RULES } from '../data/teams.ts'
 import { SCORE_CONFIG } from './rules.ts'
 import {
@@ -60,13 +62,8 @@ export function getPlayerPhaseLabel(player: Player): string {
 }
 
 export function getPlayerSetLabel(player: Player): string {
-  const rawSet = player.set?.trim()
-  if (rawSet) {
-    // Official codes look like BA1 / UFA2. A couple of source rows append a
-    // player name (e.g. "SP1 Allah Mohammad") — normalize back to the code.
-    const code = rawSet.match(/^[A-Za-z]+\d+/)?.[0]
-    return code ? code.toUpperCase() : rawSet
-  }
+  const code = officialSetCode(player)
+  if (code) return code
   if (
     player.category === 'Retained squad' ||
     player.basePriceSource === 'custom-retained-start' ||
@@ -119,11 +116,14 @@ function drawFromCurrentSet(
 }
 
 function scratchPlayerPool(retainedPrices: RetainedPriceSettings, length: AuctionLength): Player[] {
-  const pool = getModePlayers('scratch', retainedPrices)
+  const pool = allocateScratchSets(getModePlayers('scratch', retainedPrices))
   const requested = length === 'quick' ? 100 : length === 'standard' ? 200 : pool.length
   if (requested >= pool.length) return pool
-  const stride = pool.length / requested
-  return Array.from({ length: requested }, (_, index) => pool[Math.floor(index * stride)])
+  const marquee = pool.filter(player => isMarqueeSet(player.set))
+  const regular = pool.slice(marquee.length)
+  const slots = requested - marquee.length
+  const stride = regular.length / slots
+  return [...marquee, ...Array.from({ length: slots }, (_, index) => regular[Math.floor(index * stride)])]
 }
 
 
@@ -446,7 +446,7 @@ export function createInitialRoomState(options: {
   const selectedPool =
     mode === 'scratch'
       ? scratchPlayerPool(retainedPriceSettings, purseSettings.auctionLength ?? 'full')
-      : getModePlayers(mode, retainedPriceSettings)
+      : allocateMiniSets(getModePlayers(mode, retainedPriceSettings))
   const ordered = orderPool(selectedPool, seed)
 
   return {
@@ -575,11 +575,27 @@ function placeBid(s: RoomState, teamId: string, now = Date.now()): RoomState {
   }
 }
 
+function introduceSet(state: RoomState, player: Player, now: number, opening = false): RoomState {
+  const code = getPlayerSetLabel(player)
+  return {
+    ...state,
+    introduction: { code, startedAt: now, endsAt: now + SET_INTRO_DURATION_MS, opening },
+  }
+}
+
+function beginLot(state: RoomState, player: Player, now: number): RoomState {
+  const previous = state.players[state.lotIndex - 1]
+  if (previous && getPlayerSetLabel(previous) === getPlayerSetLabel(player)) {
+    return { ...state, messages: lotOpenMessage(state, player, now) }
+  }
+  return introduceSet(state, player, now)
+}
+
 function resetToLobby(s: RoomState, mode: AuctionMode, now: number, systemText?: string): RoomState {
   const selectedPool =
     mode === 'scratch'
       ? scratchPlayerPool(s.retainedPriceSettings, s.purseSettings.auctionLength ?? 'full')
-      : getModePlayers(mode, s.retainedPriceSettings)
+      : allocateMiniSets(getModePlayers(mode, s.retainedPriceSettings))
   const ordered = orderPool(selectedPool, ((Math.floor(now / 1000) ^ DEFAULT_SEED) >>> 0) || DEFAULT_SEED)
   const messages = systemText
     ? appendMessage(s.messages, { type: 'system', text: systemText }, now)
@@ -588,6 +604,7 @@ function resetToLobby(s: RoomState, mode: AuctionMode, now: number, systemText?:
   return {
     ...s,
     mode,
+    introduction: undefined,
     teams: createModeTeams(mode, s.purseSettings),
     players: ordered.items,
     phase: 'lobby',
@@ -609,7 +626,7 @@ function resetToLobby(s: RoomState, mode: AuctionMode, now: number, systemText?:
 }
 
 export function reducer(s: RoomState, action: Action): RoomState {
-  const now = 'now' in action && action.now ? action.now : Date.now()
+  const now = 'now' in action ? action.now ?? Date.now() : Date.now()
   switch (action.type) {
     case 'JOIN_PARTICIPANT': {
       const cleanName = action.name.trim().slice(0, 24) || 'Manager'
@@ -758,10 +775,15 @@ export function reducer(s: RoomState, action: Action): RoomState {
             ...s.results.map(result => result.player.id),
             ...s.unsoldPlayers.map(player => player.id),
           ])
+          const setOrder = new Map([...new Set(scratchPlayerPool(s.retainedPriceSettings, 'full')
+            .map(getPlayerSetLabel))].map((label, index) => [label, index]))
+          const setPosition = (player: Player) => setOrder.get(getPlayerSetLabel(player)) ?? Infinity
+          const lastStarted = preserved[preserved.length - 1]
+          const earliest = lastStarted ? setPosition(lastStarted) : 0
           const additions = fresh.items
-            .filter(player => !seen.has(player.id))
+            .filter(player => !seen.has(player.id) && setPosition(player) >= earliest)
             .slice(0, maxFuture - existingFuture.length)
-          future = [...existingFuture, ...additions]
+          future = [...existingFuture, ...additions].sort((a, b) => setPosition(a) - setPosition(b))
         }
         players = [...preserved, ...future]
         seed = fresh.seed
@@ -814,7 +836,7 @@ export function reducer(s: RoomState, action: Action): RoomState {
       // The current lot and every completed lot keep their base prices.
       const retainedPrices = new Map(
         getModePlayers('scratch', settings)
-          .filter(player => player.category === 'Retained squad')
+          .filter(player => player.basePriceSource === 'custom-retained-start')
           .map(player => [player.id, player.basePrice]),
       )
       const start = upcomingStartIndex(s)
@@ -880,7 +902,7 @@ export function reducer(s: RoomState, action: Action): RoomState {
         messages: appendMessage(s.messages, { type: 'system', text: 'Host started the auction!' }, now),
       }
       return firstPlayer
-        ? { ...withAnnouncement, messages: lotOpenMessage(withAnnouncement, firstPlayer, now) }
+        ? introduceSet(withAnnouncement, firstPlayer, now, true)
         : withAnnouncement
     }
 
@@ -890,13 +912,17 @@ export function reducer(s: RoomState, action: Action): RoomState {
         return {
           ...s,
           phase: 'paused',
+          introduction: s.introduction ? { ...s.introduction, pausedAt: now } : undefined,
           messages: appendMessage(s.messages, { type: 'system', text: 'Host paused the auction' }, now),
         }
       }
       if (s.phase === 'paused') {
+        const intro = s.introduction
+        const delay = intro?.pausedAt === undefined ? 0 : Math.max(0, now - intro.pausedAt)
         return {
           ...s,
           phase: 'live',
+          introduction: intro ? { ...intro, startedAt: intro.startedAt + delay, endsAt: intro.endsAt + delay, pausedAt: undefined } : undefined,
           messages: appendMessage(s.messages, { type: 'system', text: 'Host resumed the auction' }, now),
         }
       }
@@ -943,7 +969,7 @@ export function reducer(s: RoomState, action: Action): RoomState {
           }
           const nextPlayer = drawnSecondChanceState.players[drawnSecondChanceState.lotIndex]
           return nextPlayer
-            ? { ...drawnSecondChanceState, messages: lotOpenMessage(drawnSecondChanceState, nextPlayer, now) }
+            ? beginLot(drawnSecondChanceState, nextPlayer, now)
             : drawnSecondChanceState
         }
         return {
@@ -967,18 +993,18 @@ export function reducer(s: RoomState, action: Action): RoomState {
         seconds: openSecs,
         maxSeconds: openSecs,
       }
-      return nextPlayer ? { ...nextState, messages: lotOpenMessage(nextState, nextPlayer, now) } : nextState
+      return nextPlayer ? beginLot(nextState, nextPlayer, now) : nextState
     }
 
     case 'BID': {
-      if (s.phase !== 'live') return s
+      if (s.phase !== 'live' || s.introduction) return s
       const participant = s.participants.find(p => p.id === action.actorId)
       if (!participant?.teamId) return s
       return placeBid(s, participant.teamId, now)
     }
 
     case 'PASS': {
-      if (s.phase !== 'live') return s
+      if (s.phase !== 'live' || s.introduction) return s
       const participant = s.participants.find(p => p.id === action.actorId)
       const player = currentPlayer(s)
       if (!participant?.teamId || !player) return s
@@ -1033,8 +1059,15 @@ export function reducer(s: RoomState, action: Action): RoomState {
       }
     }
 
+    case 'FINISH_INTRODUCTION': {
+      if (s.phase !== 'live' || !s.introduction || now < s.introduction.endsAt) return s
+      const player = currentPlayer(s)
+      const live = { ...s, introduction: undefined }
+      return player ? { ...live, messages: lotOpenMessage(live, player, now) } : live
+    }
+
     case 'TICK': {
-      if (s.phase !== 'live') return s
+      if (s.phase !== 'live' || s.introduction) return s
       if (s.seconds > 1) return { ...s, seconds: s.seconds - 1 }
       return nextLot(s, s.leaderId, s.currentBid, now)
     }
@@ -1048,6 +1081,7 @@ export const getCurrentPlayer = (s: RoomState) => s.players[s.lotIndex] ?? null
 export const getTeam = (s: RoomState, id: string | null) => s.teams.find(t => t.id === id) ?? null
 
 export function getBidEligibility(s: RoomState, teamId: string | null): { allowed: boolean; reason: string | null } {
+  if (s.introduction) return { allowed: false, reason: 'Set introduction in progress' }
   const player = getCurrentPlayer(s)
   if (!player) return { allowed: false, reason: 'No active lot' }
   if (!teamId) return { allowed: false, reason: 'Claim a franchise to bid' }

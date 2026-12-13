@@ -33,6 +33,8 @@ Auction Arena is a **real-time multiplayer IPL player auction web app** built pr
 - `.github/workflows/deploy-railway.yml` — On push to `main`: test + build, then deploy to Railway via CLI (needs `RAILWAY_TOKEN` secret; see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) → CI/CD). Disable Railway's native GitHub auto-deploy if using this, to avoid double deploys.
 
 ## Repository Map
+- `src/data/auctionSets.ts` and `src/data/retained-set-classification.json` ? Mini preserves official sets with capped sets first. Scratch uses marquee and role-based sets with separate, sourced retained metadata. See [the full allocation](docs/PLAYER_SET_ALLOCATION.md).
+- `src/components/SetIntroductionOverlay.tsx` and `src/domain/setIntroduction.ts` ? Temporary set name, countdown and start animation driven by server timestamps. The server holds the bid clock and blocks bids and passes while an introduction is active.
 - `src/domain/types.ts` — Core types (`Player`, `Team`, `RoomState`, `Participant`, `RoomSettings`, `Action`, `ClientMessage`, `ServerMessage`).
 - `src/domain/auction.ts` — Pure auction state reducer, eligibility, bid ladder, early lot completion when all active teams pass, analytics.
 - `src/domain/auctionFeed.ts` — Room activity & chat message types.

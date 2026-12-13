@@ -212,35 +212,53 @@ describe('multiplayer WebSocket room server', () => {
     // Host starts auction
     host.send({ type: 'START' })
     const startedHost = await host.nextState()
-    await guest.nextState()
+    const startedGuest = await guest.nextState()
     expect(startedHost.type).toBe('ROOM_STATE')
     if (startedHost.type !== 'ROOM_STATE') return
     expect(startedHost.state.phase).toBe('live')
 
+    expect(startedHost.state.introduction?.opening).toBe(true)
+    expect(startedGuest).toEqual(startedHost)
+    host.send({ type: 'BID' })
+    expect(await host.nextState()).toMatchObject({ type: 'ERROR', code: 'SET_INTRODUCTION' })
+
+    guest.ws.close()
+    await host.nextState()
+    const reconnected = await connectClient(wsUrl)
+    reconnected.send({ type: 'JOIN_ROOM', roomCode, clientId: 'guest-xyz', credential: guestCredential.credential })
+    const joinedDuringIntro = await reconnected.nextState()
+    await host.nextState()
+    expect(joinedDuringIntro).toMatchObject({ state: { introduction: startedHost.state.introduction } })
+    const liveHost = await host.nextState()
+    expect(await reconnected.nextState()).toEqual(liveHost)
+    expect(liveHost).toMatchObject({ state: { seconds: startedHost.state.seconds } })
+    if (liveHost.type !== 'ROOM_STATE') throw new Error('Expected live room state')
+    expect(liveHost.state.introduction).toBeUndefined()
+
     // Host bids, Guest chats, Guest passes -> immediate SOLD
     host.send({ type: 'BID' })
     await host.nextState()
-    await guest.nextState()
+    await reconnected.nextState()
 
-    guest.send({ type: 'CHAT', text: 'Too expensive!' })
+    reconnected.send({ type: 'CHAT', text: 'Too expensive!' })
     const chatBroadcast = await host.nextState()
-    await guest.nextState()
+    await reconnected.nextState()
     if (chatBroadcast.type === 'ROOM_STATE') {
       expect(chatBroadcast.state.messages.some(m => m.type === 'chat' && m.text === 'Too expensive!')).toBe(true)
     }
 
-    guest.send({ type: 'PASS' })
+    reconnected.send({ type: 'PASS' })
     const soldHost = await host.nextState()
-    await guest.nextState()
+    await reconnected.nextState()
     expect(soldHost.type).toBe('ROOM_STATE')
     if (soldHost.type === 'ROOM_STATE') {
       expect(soldHost.state.phase).toBe('result')
       expect(soldHost.state.results.at(-1)?.soldTo).toBe('csk')
     }
 
-    guest.ws.close()
+    reconnected.ws.close()
     host.ws.close()
-  })
+  }, 15_000)
 
   it('requires the host franchise, releases explicit leaves, retains disconnect claims, and never transfers host', async () => {
     const srv = createAuctionServer()

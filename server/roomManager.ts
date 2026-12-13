@@ -79,6 +79,7 @@ type RoomRecord = {
   hostCredentialHash: string | null
   participantCredentialHashes: Map<string, string>
   sockets: Map<string, Set<WebSocket>>
+  introTimer: ReturnType<typeof setTimeout> | null
   tickTimer: ReturnType<typeof setInterval> | null
   resultTimer: ReturnType<typeof setTimeout> | null
   lastActivityAt: number
@@ -208,6 +209,7 @@ export class RoomManager {
       hostCredentialHash: hostCredential.hash,
       participantCredentialHashes: new Map(),
       sockets: new Map(),
+      introTimer: null,
       tickTimer: null,
       resultTimer: null,
       lastActivityAt: Date.now(),
@@ -416,6 +418,10 @@ export class RoomManager {
         room.state = reducer(room.state, { type: 'RESET', actorId: clientId })
         break
       case 'BID':
+        if (room.state.introduction) {
+          send(ws, { type: 'ERROR', code: 'SET_INTRODUCTION', message: 'Bidding opens after the set introduction.' })
+          return
+        }
         room.state = reducer(room.state, { type: 'BID', actorId: clientId })
         break
       case 'PASS':
@@ -493,6 +499,10 @@ export class RoomManager {
   }
 
   private clearRoomTimers(room: RoomRecord) {
+    if (room.introTimer) {
+      clearTimeout(room.introTimer)
+      room.introTimer = null
+    }
     if (room.tickTimer) {
       clearInterval(room.tickTimer)
       room.tickTimer = null
@@ -508,6 +518,21 @@ export class RoomManager {
       if (room.resultTimer) {
         clearTimeout(room.resultTimer)
         room.resultTimer = null
+      }
+      if (room.state.introduction) {
+        if (room.tickTimer) {
+          clearInterval(room.tickTimer)
+          room.tickTimer = null
+        }
+        if (!room.introTimer) {
+          room.introTimer = setTimeout(() => {
+            room.introTimer = null
+            room.state = reducer(room.state, { type: 'FINISH_INTRODUCTION' })
+            this.syncTimers(room)
+            this.broadcast(room)
+          }, Math.max(0, room.state.introduction.endsAt - Date.now()))
+        }
+        return
       }
       if (!room.tickTimer) {
         room.tickTimer = setInterval(() => {
@@ -548,7 +573,7 @@ export class RoomManager {
   }
 
   private broadcast(room: RoomRecord) {
-    const payload: ServerMessage = { type: 'ROOM_STATE', state: room.state }
+    const payload: ServerMessage = { type: 'ROOM_STATE', state: { ...room.state, serverTime: Date.now() } }
     const serialized = JSON.stringify(payload)
     for (const sockets of room.sockets.values()) {
       for (const ws of sockets) {

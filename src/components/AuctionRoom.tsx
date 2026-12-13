@@ -1,3 +1,4 @@
+import { SetIntroductionOverlay } from './SetIntroductionOverlay'
 import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowDownRight,
@@ -481,7 +482,7 @@ export function AuctionRoom({
   const myMaxBid = myTeam ? getMaxBid(myTeam) : 0
   const myPassed = Boolean(myTeam && state.passedTeamIds.includes(myTeam.id))
   const canPass = Boolean(
-    myTeam && state.phase === 'live' && !myPassed && state.leaderId !== myTeam.id,
+    myTeam && state.phase === 'live' && !state.introduction && !myPassed && state.leaderId !== myTeam.id,
   )
   const leadingColor = leader?.primaryColor ?? myTeam?.primaryColor ?? '#155b3b'
   const lastResult = state.phase === 'result' ? state.results[state.results.length - 1] : undefined
@@ -672,6 +673,7 @@ export function AuctionRoom({
         } as React.CSSProperties
       }
     >
+      {state.introduction && <SetIntroductionOverlay intro={state.introduction} serverTime={state.serverTime} />}
       <header className="auction-topbar">
         <div className="topbar-row-primary">
           <div className="topbar-left">

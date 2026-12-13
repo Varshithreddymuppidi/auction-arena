@@ -4321,3 +4321,37 @@ a:focus-visible {
     height: 44px;
   }
 }
+
+/* Temporary set introduction. Keep the host toolbar available during pauses. */
+.set-introduction {
+  position: fixed;
+  inset: 0;
+  z-index: 79;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  pointer-events: none;
+  background: #10281e;
+  color: #f5f2ea;
+  text-align: center;
+}
+
+.set-introduction-content {
+  display: grid;
+  gap: 12px;
+}
+
+.set-introduction-content strong {
+  font-size: clamp(2.25rem, 8vw, 6rem);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.set-introduction-content span {
+  font-size: clamp(1rem, 3vw, 1.75rem);
+}
+
+
+.auction-shell:has(.set-introduction) .auction-topbar {
+  z-index: 80;
+}
