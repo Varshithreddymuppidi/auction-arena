@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://auction-arena-production-226e4545.up.railway.app/sitemap.xml
