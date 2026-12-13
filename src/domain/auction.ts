@@ -625,6 +625,14 @@ function resetToLobby(s: RoomState, mode: AuctionMode, now: number, systemText?:
   }
 }
 
+// Passing is per franchise for the current lot. A team may decline even
+// when it cannot afford the next bid. Settlement still checks bid eligibility.
+export function canTeamPass(s: RoomState, teamId: string | null) {
+  return Boolean(teamId && s.phase === 'live' && !s.introduction && currentPlayer(s) &&
+    s.leaderId !== teamId && !s.passedTeamIds.includes(teamId) &&
+    s.participants.some(p => p.teamId === teamId) && s.teams.some(team => team.id === teamId))
+}
+
 export function reducer(s: RoomState, action: Action): RoomState {
   const now = 'now' in action ? action.now ?? Date.now() : Date.now()
   switch (action.type) {
@@ -1004,11 +1012,9 @@ export function reducer(s: RoomState, action: Action): RoomState {
     }
 
     case 'PASS': {
-      if (s.phase !== 'live' || s.introduction) return s
-      const participant = s.participants.find(p => p.id === action.actorId)
+      const participant = getParticipant(s, action.actorId)
       const player = currentPlayer(s)
-      if (!participant?.teamId || !player) return s
-      if (s.leaderId === participant.teamId || s.passedTeamIds.includes(participant.teamId)) return s
+      if (!participant?.teamId || !canTeamPass(s, participant.teamId)) return s
       const team = s.teams.find(t => t.id === participant.teamId)
       if (!team) return s
 

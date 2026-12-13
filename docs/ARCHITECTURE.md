@@ -185,6 +185,12 @@ Four complementary views — use whichever matches the question:
 
 ## Final rank reactions
 
+On completion, close live drawers and return to the top so every participant sees their own result. All clients derive ranks from the same room snapshot. A missing video keeps the caption visible. Mobile result cards wrap names and show the full roster with a separate price column.
+
+The bid console and compact bar share the same per-franchise pass selector and display the server countdown even for guests. The compact bar also covers mobile tabs where the stage is hidden. Pause freezes the displayed clock. Only the host can change it.
+
+After building, run `node --experimental-strip-types scripts/check-multiplayer.mjs` with Playwright Chromium available (or set PLAYWRIGHT_MODULE as below). It opens three independent browser sessions against a temporary local server, shortens the test room to three lots after setup validation and checks passes, timing, reconnects and final standings.
+
 AuctionRoom lazy-loads AuctionResults only at completion. RankMeme uses the shared analytics team order, including existing tie breaks, and shows the local participant?s team first. Spectators start on the highest ranked team. One keyed player is mounted at a time. Switching pauses the old clip and starts muted where allowed. Reduced motion disables autoplay and the winner animation. Text reactions remain available without assets. Sharing uses only the team, place, team count, average rating, caption and home URL.
 
 Supply licensed MP4s under public/memes/ and rebuild. The matching Instagram reference IDs are listed for editorial context only.

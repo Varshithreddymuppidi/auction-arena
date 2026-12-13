@@ -22,6 +22,7 @@ export function MemeVideo({ meme }: { meme: ReturnType<typeof rankMeme> }) {
       <Icon size={46} aria-hidden />
       <strong>{meme.title}</strong>
       <span>{meme.caption}</span>
+      {failed && <small>Video unavailable · Showing caption</small>}
     </div>}
     {!failed && <video ref={attach} src={meme.src} muted playsInline controls
       autoPlay={typeof window !== 'undefined' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches}
@@ -72,6 +73,8 @@ export default function RankMeme({ reports, myTeamId }: { reports: Reports; myTe
       <div className="reaction-info" aria-live="polite">
         <span className="eyebrow">{mine ? 'Your finish' : 'Final standing'} · {meme.title}</span>
         <div className="reaction-score"><strong>#{rank}</strong> of {reports.length} · {averageRating} avg rating</div>
+        {team.players.length > 0 && team.players.every(player => player.rating == null) &&
+          <p>No player ratings available. Unrated players count as zero.</p>}
         <TeamBadge team={team} size="large" />
         <h2>{team.name}</h2>
         <p>{ownerName}</p>

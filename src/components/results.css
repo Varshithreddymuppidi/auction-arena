@@ -60,3 +60,17 @@
 @media (min-width: 760px) {
   .reaction-feature { grid-template-columns: 1fr minmax(0, 1fr); }
 }
+
+@media (max-width: 959px) {
+  .complete-shell .topbar-left { flex-wrap: wrap; }
+  .complete-shell .topbar-actions { max-width: 100%; flex-wrap: wrap; }
+  .complete-shell .topbar-room { display: grid; }
+  .final-team-grid { grid-template-columns: minmax(0, 1fr); }
+  .final-team-card, .analytics-tiles article, .reaction-info { min-width: 0; overflow-wrap: anywhere; }
+  .final-team-card header > div b { white-space: normal; overflow: visible; }
+  .final-team-card header > strong { flex-shrink: 0; }
+  .final-team-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .final-roster { max-height: none; overflow: visible; }
+  .final-roster > div { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; }
+  .final-roster > div small { white-space: nowrap; text-align: right; }
+}

@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { CLOCK_PRESETS, RULES } from '../data/teams.ts'
 import {
+  canTeamPass,
   getAuctionSets,
   getBidEligibility,
   getCallout,
@@ -125,9 +126,10 @@ function TeamBoardRow({
 }
 
 function StickyBidBar({
+  mobileOnly,
   price,
   nextAmount,
-  isHost,
+  passed,
   seconds,
   callout,
   clockPercent,
@@ -138,10 +140,11 @@ function StickyBidBar({
   onBid,
   onPass,
 }: {
+  mobileOnly: boolean
   price: number
   nextAmount: number
-  isHost: boolean
-  seconds: number
+  passed: boolean
+  seconds: number | null
   callout: string | null
   clockPercent: number
   leaderColor: string
@@ -152,17 +155,11 @@ function StickyBidBar({
   onPass: () => void
 }) {
   return (
-    <div className="sticky-bid-bar" style={{ '--auction-color': leaderColor } as React.CSSProperties}>
+    <div className={mobileOnly ? 'sticky-bid-bar mobile-only-bar' : 'sticky-bid-bar'} style={{ '--auction-color': leaderColor } as React.CSSProperties}>
       <div className="sticky-bid-info">
         <strong>{moneyExact(price)}</strong>
-        {isHost && (
-          <>
-            <span>
-              {seconds}s{callout ? ` · ${callout}` : ''}
-            </span>
-            <i className={seconds < 5 ? 'urgent' : ''} style={{ width: `${clockPercent}%` }} />
-          </>
-        )}
+        <span>{seconds === null ? 'Settled' : `${seconds}s`}{callout ? ` · ${callout}` : ''}</span>
+        <i className={seconds !== null && seconds < 5 ? 'urgent' : ''} style={{ width: `${clockPercent}%` }} />
       </div>
       {hasTeam ? (
         <>
@@ -170,7 +167,7 @@ function StickyBidBar({
             Bid {moneyExact(nextAmount)}
           </button>
           <button type="button" className="pass-action" disabled={!canPass} onClick={onPass}>
-            Pass
+            {passed ? 'Passed' : 'Pass'}
           </button>
         </>
       ) : (
@@ -344,16 +341,15 @@ export function AuctionRoom({
       : getCurrentPlayer(state)
   const leader = getTeam(state, state.leaderId)
   const recent = useMemo(() => state.bidHistory.slice(-4).reverse(), [state.bidHistory])
-  const clockPercent = state.maxSeconds ? (state.seconds / state.maxSeconds) * 100 : 0
+  const seconds = state.phase === 'result' ? null : state.seconds
+  const clockPercent = seconds !== null && state.maxSeconds ? (seconds / state.maxSeconds) * 100 : 0
   const callout = getCallout(state)
   const bidCheck = getBidEligibility(state, myTeam?.id ?? null)
   const canBid = bidCheck.allowed
   const nextAmount = nextBidAmount(state.currentBid, player?.basePrice ?? RULES.minPrice)
   const myMaxBid = myTeam ? getMaxBid(myTeam) : 0
   const myPassed = Boolean(myTeam && state.passedTeamIds.includes(myTeam.id))
-  const canPass = Boolean(
-    myTeam && state.phase === 'live' && !state.introduction && !myPassed && state.leaderId !== myTeam.id,
-  )
+  const canPass = canTeamPass(state, myTeam?.id ?? null)
   const leadingColor = leader?.primaryColor ?? myTeam?.primaryColor ?? '#155b3b'
   const lastResult = state.phase === 'result' ? state.results[state.results.length - 1] : undefined
   const resultTeam = lastResult?.soldTo ? getTeam(state, lastResult.soldTo) : null
@@ -402,6 +398,14 @@ export function AuctionRoom({
   }
 
   useEffect(() => {
+    if (state.phase !== 'complete') return
+    setAllSquadsOpen(false)
+    setOpenTeamId(null)
+    setHostSettingsOpen(false)
+    window.scrollTo(0, 0)
+  }, [state.phase])
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) {
         return
@@ -422,6 +426,8 @@ export function AuctionRoom({
         setAllSquadsOpen(value => !value)
         return
       }
+      // Native activation of a focused Pass button must not also bid or pause.
+      if (event.target instanceof HTMLButtonElement && (event.key === 'Enter' || event.code === 'Space')) return
       if (event.code === 'Space' && isHost) {
         event.preventDefault()
         if (state.phase === 'live' || state.phase === 'paused') send({ type: 'TOGGLE_PAUSE' })
@@ -903,20 +909,16 @@ export function AuctionRoom({
                     </div>
                   </div>
 
-                  {isHost && (
-                    <div className="timer-block">
-                      <div className="timer-caption">
-                        <span>{callout ?? (state.phase === 'live' ? 'Closing in' : state.phase === 'paused' ? 'Paused' : 'Settled')}</span>
-                        <b>{state.phase === 'live' ? `${String(state.seconds).padStart(2, '0')}s` : '--'}</b>
-                      </div>
-                      <div className="timer-track">
-                        <i
-                          className={state.seconds < 5 ? 'urgent' : ''}
-                          style={{ width: `${state.phase === 'live' ? clockPercent : 0}%` }}
-                        />
-                      </div>
+                  <div className="timer-block">
+                    <div className="timer-caption">
+                      <span>{callout ?? (state.phase === 'live' ? 'Closing in' : state.phase === 'paused' ? 'Paused' : 'Settled')}</span>
+                      <b>{seconds === null ? '--' : `${String(seconds).padStart(2, '0')}s`}</b>
                     </div>
-                  )}
+                    <div className="timer-track">
+                      <i className={seconds !== null && seconds < 5 ? 'urgent' : ''}
+                        style={{ width: `${clockPercent}%` }} />
+                    </div>
+                  </div>
                 </div>
 
                 {myTeam ? (
@@ -1095,7 +1097,7 @@ export function AuctionRoom({
 
       {hostSettingsDrawer}
 
-      {(drawerTeam || allSquadsOpen) && (
+      {(drawerTeam || allSquadsOpen || mobileTab !== 'stage') && (
         <>
           {drawerTeam && (
             <SquadDrawer
@@ -1117,11 +1119,12 @@ export function AuctionRoom({
             />
           )}
           <StickyBidBar
+            mobileOnly={!drawerTeam && !allSquadsOpen}
             price={currentPrice}
             nextAmount={nextAmount}
-            isHost={isHost}
-            seconds={state.seconds}
-            callout={callout}
+            passed={myPassed}
+            seconds={seconds}
+            callout={state.phase === 'paused' ? 'Paused' : callout}
             clockPercent={clockPercent}
             leaderColor={leadingColor}
             canBid={canBid}

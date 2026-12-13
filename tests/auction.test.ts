@@ -13,6 +13,7 @@ import {
 } from '../src/data/ipl2027.ts'
 import {
   canTeamBid,
+  canTeamPass,
   createInitialRoomState,
   getAuctionAnalytics,
   getAuctionSets,
@@ -50,6 +51,24 @@ function twoPlayerLiveState(player: Player, cskPurse = 60, miPurse = 60): RoomSt
 }
 
 describe('multiplayer auction purse & host-only configuration', () => {
+  it('keeps passes franchise-local and clears them for a second-chance lot', () => {
+    const opening = twoPlayerLiveState(IPL_2027_AUCTION_PLAYERS[0])
+    const passed = reducer(opening, { type: 'PASS', actorId: 'host-1' })
+    expect(passed.passedTeamIds).toEqual(['csk'])
+    expect(canTeamPass(passed, 'mi')).toBe(true)
+    expect(canTeamPass(passed, 'csk')).toBe(false)
+    expect(canTeamPass(passed, 'rcb')).toBe(false)
+    expect(reducer(passed, { type: 'PASS', actorId: 'host-1' })).toBe(passed)
+    const settled = reducer(passed, { type: 'PASS', actorId: 'guest-1' })
+    expect(settled.phase).toBe('result')
+    expect(settled.results[0].soldTo).toBeNull()
+    const next = finishIntroduction(reducer(settled, { type: 'NEXT_LOT' }))
+    expect(next.secondChanceStarted).toBe(true)
+    expect(next.passedTeamIds).toEqual([])
+    expect(canTeamPass(next, 'csk')).toBe(true)
+    expect(canTeamPass(next, 'mi')).toBe(true)
+  })
+
   it('exposes IPL-sized squad and overseas limits', () => {
     expect(RULES.minSquad).toBe(18)
     expect(RULES.maxSquad).toBe(25)

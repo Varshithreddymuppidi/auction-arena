@@ -3321,6 +3321,10 @@ a:focus-visible {
     box-shadow: none;
   }
 
+  .sticky-bid-bar.mobile-only-bar {
+    display: none;
+  }
+
   .mobile-feed-chat {
     display: none;
   }

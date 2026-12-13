@@ -30,7 +30,7 @@ try {
   await page.routeWebSocket('**/ws', socket => socket.onMessage(raw => {
     const message = JSON.parse(raw)
     if (message.type !== 'CREATE_ROOM') return
-    state = createInitialRoomState({ hostId: message.clientId, hostName: 'Test' })
+    state = createInitialRoomState({ hostId: message.clientId, hostName: 'Test', mode: 'mini-2027' })
     state.phase = 'complete'
     state.participants = state.teams.map((team, i) => ({
       ...state.participants[0], id: i ? String(i) : message.clientId,
@@ -60,9 +60,15 @@ try {
   await page.click('[aria-controls="reaction-board"]')
   const entries = page.locator('#reaction-board button')
   assert.equal(await entries.count(), 10)
-  for (const width of [360, 390, 430, 1280]) {
+  for (const width of [320, 360, 375, 390, 414, 430, 1280]) {
     await page.setViewportSize({ width, height: 800 })
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'overflow at ' + width)
+    if (width < 960) {
+      assert(await page.evaluate(() => [...document.querySelectorAll('.final-roster')].every(roster =>
+        roster.scrollHeight <= roster.clientHeight && roster.scrollWidth <= roster.clientWidth &&
+        [...roster.querySelectorAll('b')].every(name =>
+          name.getBoundingClientRect().right <= name.nextElementSibling.getBoundingClientRect().left))))
+    }
   }
   await page.setViewportSize({ width: 360, height: 800 })
   for (let i = 0; i < rows.length; i++) {
