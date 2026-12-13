@@ -67,8 +67,8 @@ The entry/lobby is a stepped flow, not one long form. All steps reuse the same W
 ## WebSocket Protocol (`/ws`)
 
 ### Client -> Server (`ClientMessage`)
-- `{ type: 'CREATE_ROOM', clientId, name }`
-- `{ type: 'JOIN_ROOM', roomCode, clientId, name, credential?: string }` *(credential required when reconnecting an existing participant — see Room Lifecycle)*
+- `{ type: 'CREATE_ROOM', clientId, name, clockUpdates?: boolean }`
+- `{ type: 'JOIN_ROOM', roomCode, clientId, name, credential?: string, clockUpdates?: boolean }` *(credential required when reconnecting an existing participant — see Room Lifecycle)*
 - `{ type: 'SET_NAME', name }` *(lobby phase only)*
 - `{ type: 'LEAVE_ROOM' }` *(releases the claimed franchise unless leading the current lot, revokes the credential, closes the participant's sockets)*
 - `{ type: 'SELECT_TEAM', teamId: string | null }`
@@ -79,16 +79,20 @@ The entry/lobby is a stepped flow, not one long form. All steps reuse the same W
 - `{ type: 'START' }` *(Host only)*
 - `{ type: 'TOGGLE_PAUSE' }` *(Host only)*
 - `{ type: 'RESET' }` *(Host only)*
-- `{ type: 'BID' }` *(Participant with claimed team)*
-- `{ type: 'PASS' }` *(Participant with claimed team)*
+- `{ type: 'BID', lotId?: number }` *(Participant with claimed team)*
+- `{ type: 'PASS', lotId?: number }` *(Participant with claimed team)*
 - `{ type: 'CHAT', text: string }`
 - `{ type: 'PING' }` *(keep-alive, answered with `PONG`)*
 
 ### Server -> Client (`ServerMessage`)
 - `{ type: 'PRIVATE_CREDENTIAL', roomCode, participantId, role: 'host' | 'participant', credential }` *(sent once, only to the socket that created/joined; never included in `ROOM_STATE` broadcasts)*
 - `{ type: 'ROOM_STATE', state: RoomState }`
-- `{ type: 'ERROR', code: string, message: string }` *(codes: `BAD_JSON`, `INVALID_CLIENT`, `INVALID_JOIN`, `ROOM_NOT_FOUND`, `AUTHENTICATION_FAILED`, `NOT_IN_ROOM`, `HOST_ONLY`, `HOST_TEAM_REQUIRED`, `INVALID_AUCTION_SETUP`, `SET_INTRODUCTION`, `INVALID_NAME`)*
+- `{ type: 'CLOCK', roomCode, lotId, seconds, serverTime }` for countdown-only changes on sockets that opted in. The hook applies the server value only to a matching live lot. Join, reconnect, bid, pause, settlement and other transitions send full snapshots. Older clients continue receiving snapshots on ticks.
+
+- `{ type: 'ERROR', code: string, message: string }` *(codes: `BAD_JSON`, `INVALID_CLIENT`, `INVALID_JOIN`, `ROOM_NOT_FOUND`, `AUTHENTICATION_FAILED`, `NOT_IN_ROOM`, `HOST_ONLY`, `HOST_TEAM_REQUIRED`, `INVALID_AUCTION_SETUP`, `SET_INTRODUCTION`, `INVALID_NAME`, `STALE_LOT`)*
 - `{ type: 'PONG' }`
+
+The browser sends the displayed lotId on each bid and pass. It increases on start and settlement, and survives lobby resets. The server rejects a mismatched value with STALE_LOT before applying the action. Legacy clients without a lotId cannot get this protection. Accepted bids restart the interval so the first second is complete.
 
 ## REST API (`/api`)
 - `GET /api/health` — returns `{ ok: true }`

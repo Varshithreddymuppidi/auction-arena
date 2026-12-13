@@ -1,5 +1,5 @@
 import { SetIntroductionOverlay } from './SetIntroductionOverlay'
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -44,7 +44,7 @@ import { AllSquadsOverlay, SquadDrawer } from './SquadViews.tsx'
 import { HostSettingsPanel } from './HostSettingsPanel.tsx'
 import { useTheme } from '../hooks/useTheme.ts'
 
-function TeamBoardRow({
+const TeamBoardRow = memo(function TeamBoardRow({
   team,
   ownerName,
   online,
@@ -61,7 +61,7 @@ function TeamBoardRow({
   leader: boolean
   passed: boolean
   disabled: boolean
-  onSelect: () => void
+  onSelect: (teamId: string) => void
 }) {
   const overseas = team.players.filter(isOverseasPlayer).length
   const roles: [string, string][] = [
@@ -83,7 +83,7 @@ function TeamBoardRow({
         !ownerName ? 'unclaimed-team' : ''
       } ${disabled ? 'cannot-bid' : ''}`}
       style={{ '--team': team.primaryColor } as React.CSSProperties}
-      onClick={onSelect}
+      onClick={() => onSelect(team.id)}
       aria-label={`Open ${team.name} squad. ${moneyExact(team.remaining)} purse left`}
     >
       <span className="team-board-head">
@@ -123,7 +123,7 @@ function TeamBoardRow({
       )}
     </button>
   )
-}
+})
 
 function StickyBidBar({
   mobileOnly,
@@ -363,10 +363,11 @@ export function AuctionRoom({
     .slice(0, 3)
 
   const drawerTeam = state.teams.find(team => team.id === openTeamId) ?? null
-  const openSquad = (teamId: string) => {
+  const sendChat = useCallback((text: string) => send({ type: 'CHAT', text }), [send])
+  const openSquad = useCallback((teamId: string) => {
     setAllSquadsOpen(false)
     setOpenTeamId(teamId)
-  }
+  }, [])
   const openAllSquads = () => {
     setOpenTeamId(null)
     setAllSquadsTeam(myTeam?.id ?? orderedTeams[0]?.id ?? 'csk')
@@ -434,16 +435,16 @@ export function AuctionRoom({
         return
       }
       if (event.key === 'b' || event.key === 'B' || event.key === 'Enter') {
-        if (canBid) send({ type: 'BID' })
+        if (canBid) send({ type: 'BID', lotId: state.lotId })
         return
       }
       if (event.key === 'p' || event.key === 'P') {
-        if (canPass) send({ type: 'PASS' })
+        if (canPass) send({ type: 'PASS', lotId: state.lotId })
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [canBid, canPass, isHost, myTeam, send, state.phase])
+  }, [canBid, canPass, isHost, myTeam, send, state.phase, state.lotId])
 
   
   const hostSettingsDrawer = hostSettingsOpen && isHost ? (
@@ -652,6 +653,7 @@ export function AuctionRoom({
               / {state.players.length}
             </span>
             <b>{player ? getPlayerSetLabel(player) : 'Draft'}</b>
+            {mobileTab !== 'stage' && player && <span className="mobile-lot-player">{player.name}</span>}
           </div>
           {myTeam ? (
             <button type="button" className="my-purse-pill" onClick={() => openSquad(myTeam.id)}>
@@ -795,7 +797,7 @@ export function AuctionRoom({
                   leader={leader?.id === team.id}
                   passed={state.passedTeamIds.includes(team.id)}
                   disabled={disabled}
-                  onSelect={() => openSquad(team.id)}
+                  onSelect={openSquad}
                 />
               )
             })}
@@ -927,7 +929,7 @@ export function AuctionRoom({
                       type="button"
                       className="primary-button bid-button"
                       disabled={!canBid}
-                      onClick={() => send({ type: 'BID' })}
+                      onClick={() => send({ type: 'BID', lotId: state.lotId })}
                     >
                       <ArrowUpRight size={20} />
                       <span>Bid {moneyExact(nextAmount)}</span>
@@ -937,7 +939,7 @@ export function AuctionRoom({
                       type="button"
                       className="secondary-button pass-button"
                       disabled={!canPass}
-                      onClick={() => send({ type: 'PASS' })}
+                      onClick={() => send({ type: 'PASS', lotId: state.lotId })}
                     >
                       <ArrowDownRight size={16} />
                       <span>{myPassed ? 'Passed' : 'Pass'}</span>
@@ -991,7 +993,7 @@ export function AuctionRoom({
               </section>
 
               <div className="desktop-chat-slot">
-                <RoomChat messages={state.messages} teams={state.teams} onSend={text => send({ type: 'CHAT', text })} />
+                <RoomChat messages={state.messages} teams={state.teams} onSend={sendChat} />
               </div>
             </>
           ) : (
@@ -1007,7 +1009,7 @@ export function AuctionRoom({
           aria-label="Activity and sales"
         >
           <div className="mobile-feed-chat">
-            <RoomChat messages={state.messages} teams={state.teams} onSend={text => send({ type: 'CHAT', text })} />
+            <RoomChat messages={state.messages} teams={state.teams} onSend={sendChat} />
           </div>
 
           <section className="rail-section desktop-only-bids">
@@ -1130,8 +1132,8 @@ export function AuctionRoom({
             canBid={canBid}
             canPass={canPass}
             hasTeam={Boolean(myTeam)}
-            onBid={() => send({ type: 'BID' })}
-            onPass={() => send({ type: 'PASS' })}
+            onBid={() => send({ type: 'BID', lotId: state.lotId })}
+            onPass={() => send({ type: 'PASS', lotId: state.lotId })}
           />
         </>
       )}

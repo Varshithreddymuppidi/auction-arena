@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { Send } from 'lucide-react'
 import type { ChatMessage } from '../domain/auctionFeed.ts'
 import type { Team } from '../domain/types.ts'
 import { TeamBadge } from './Badges.tsx'
 
-export function RoomChat({
+export const RoomChat = memo(function RoomChat({
   messages,
   teams,
   onSend,
@@ -37,7 +37,7 @@ export function RoomChat({
     } else {
       setShowJump(true)
     }
-  }, [messages.length, tab])
+  }, [messages[messages.length - 1]?.id, tab])
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault()
@@ -140,4 +140,4 @@ export function RoomChat({
       </form>
     </section>
   )
-}
+})

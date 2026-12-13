@@ -67,6 +67,7 @@ function hasValidAuctionSetup(state: RoomState): boolean {
 }
 
 type SocketMeta = {
+  clockUpdates: boolean
   roomCode: string
   clientId: string
   authenticated: boolean
@@ -247,7 +248,7 @@ export class RoomManager {
       this.detachSocket(ws)
       const created = this.createRoom(clientId, typeof msg.name === 'string' ? msg.name : 'Host')
       const room = this.rooms.get(created.state.roomCode)!
-      this.attachSocket(room, clientId, ws, room.hostCredentialHash!)
+      this.attachSocket(room, clientId, ws, room.hostCredentialHash!, msg.clockUpdates === true)
       send(ws, {
         type: 'PRIVATE_CREDENTIAL',
         roomCode: created.state.roomCode,
@@ -306,7 +307,7 @@ export class RoomManager {
         send(ws, { type: 'ERROR', code: 'AUTHENTICATION_FAILED', message: 'Room credentials could not be verified.' })
         return
       }
-      this.attachSocket(room, clientId, ws, credentialHashForSocket)
+      this.attachSocket(room, clientId, ws, credentialHashForSocket, msg.clockUpdates === true)
       if (credentialToDeliver) {
         send(ws, {
           type: 'PRIVATE_CREDENTIAL',
@@ -360,6 +361,11 @@ export class RoomManager {
       return
     }
 
+    if ((msg.type === 'BID' || msg.type === 'PASS') &&
+        msg.lotId !== undefined && msg.lotId !== room.state.lotId) {
+      send(ws, { type: 'ERROR', code: 'STALE_LOT', message: 'That lot closed. Check the current player.' })
+      return
+    }
     const phaseBefore = room.state.phase
     switch (msg.type) {
       case 'LEAVE_ROOM': {
@@ -417,13 +423,20 @@ export class RoomManager {
       case 'RESET':
         room.state = reducer(room.state, { type: 'RESET', actorId: clientId })
         break
-      case 'BID':
+      case 'BID': {
         if (room.state.introduction) {
           send(ws, { type: 'ERROR', code: 'SET_INTRODUCTION', message: 'Bidding opens after the set introduction.' })
           return
         }
-        room.state = reducer(room.state, { type: 'BID', actorId: clientId })
+        const beforeBid = room.state
+        room.state = reducer(beforeBid, { type: 'BID', actorId: clientId })
+        // Give an accepted bid the full first second, irrespective of the previous tick.
+        if (room.state !== beforeBid && room.tickTimer) {
+          clearInterval(room.tickTimer)
+          room.tickTimer = null
+        }
         break
+      }
       case 'PASS':
         room.state = reducer(room.state, { type: 'PASS', actorId: clientId })
         break
@@ -441,7 +454,7 @@ export class RoomManager {
     this.detachSocket(ws)
   }
 
-  private attachSocket(room: RoomRecord, clientId: string, ws: WebSocket, credentialHash: string) {
+  private attachSocket(room: RoomRecord, clientId: string, ws: WebSocket, credentialHash: string, clockUpdates: boolean) {
     let set = room.sockets.get(clientId)
     if (!set) {
       set = new Set()
@@ -449,6 +462,7 @@ export class RoomManager {
     }
     set.add(ws)
     this.socketMeta.set(ws, {
+      clockUpdates,
       roomCode: room.state.roomCode,
       clientId,
       authenticated: true,
@@ -544,7 +558,7 @@ export class RoomManager {
           room.state = reducer(room.state, { type: 'TICK' })
           this.notePhaseTransition(phaseBeforeTick, room)
           this.syncTimers(room)
-          this.broadcast(room)
+          this.broadcast(room, room.state.phase === 'live')
         }, 1000)
       }
       return
@@ -572,13 +586,21 @@ export class RoomManager {
     this.clearRoomTimers(room)
   }
 
-  private broadcast(room: RoomRecord) {
-    const payload: ServerMessage = { type: 'ROOM_STATE', state: { ...room.state, serverTime: Date.now() } }
-    const serialized = JSON.stringify(payload)
+  private broadcast(room: RoomRecord, clockOnly = false) {
+    const serverTime = Date.now()
+    const { roomCode, lotId, seconds } = room.state
+    const clock: ServerMessage = { type: 'CLOCK', roomCode, lotId, seconds, serverTime }
+    const tick = clockOnly ? JSON.stringify(clock) : null
+    let snapshot: string | undefined
     for (const sockets of room.sockets.values()) {
       for (const ws of sockets) {
         if (ws.readyState === 1) {
-          ws.send(serialized)
+          if (tick && this.socketMeta.get(ws)?.clockUpdates) {
+            ws.send(tick)
+          } else {
+            snapshot ??= JSON.stringify({ type: 'ROOM_STATE', state: { ...room.state, serverTime } } satisfies ServerMessage)
+            ws.send(snapshot)
+          }
         }
       }
     }

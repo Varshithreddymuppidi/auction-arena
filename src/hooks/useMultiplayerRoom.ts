@@ -153,7 +153,7 @@ export function useMultiplayerRoom() {
           setStatus('connected')
           const intent = pendingIntentRef.current
           if (intent) {
-            ws.send(JSON.stringify(intent))
+            ws.send(JSON.stringify({ ...intent, clockUpdates: true }))
             pendingIntentRef.current = null
           }
           pingTimerRef.current = window.setInterval(() => {
@@ -173,6 +173,12 @@ export function useMultiplayerRoom() {
                 activeRoomRef.current = { roomCode: msg.roomCode, name: playerNameRef.current }
                 trackEvent(msg.role === 'host' ? 'room_created' : 'room_joined', { role: msg.role })
               }
+            } else if (msg.type === 'CLOCK') {
+              setError(null)
+              setRoomState(previous => previous?.roomCode === msg.roomCode &&
+                previous.phase === 'live' && previous.lotId === msg.lotId
+                ? { ...previous, seconds: msg.seconds, serverTime: msg.serverTime }
+                : previous)
             } else if (msg.type === 'ROOM_STATE') {
               setRoomState(msg.state)
               setError(null)

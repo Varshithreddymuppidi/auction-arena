@@ -396,7 +396,8 @@ export function isTeamEligible(team: Team, player: Player, amount: number): bool
 function appendMessage(messages: ChatMessage[], entry: Omit<ChatMessage, 'id' | 'ts'>, now = Date.now()): ChatMessage[] {
   const next: ChatMessage = {
     ...entry,
-    id: `msg-${now}-${messages.length + 1}`,
+    // The rolling feed stays at 200 entries, even for same-millisecond events.
+    id: `msg-${now}-${Number(messages[messages.length - 1]?.id.split('-').pop() ?? 0) + 1}`,
     ts: now,
   }
   return [...messages, next].slice(-MAX_MESSAGES)
@@ -465,6 +466,7 @@ export function createInitialRoomState(options: {
     teams: createModeTeams(mode, purseSettings),
     players: ordered.items,
     phase: 'lobby',
+    lotId: 0,
     lotIndex: 0,
     currentBid: 0,
     leaderId: null,
@@ -535,6 +537,7 @@ function nextLot(s: RoomState, soldTo: string | null, price: number, now = Date.
     teams,
     results,
     lotIndex,
+    lotId: s.lotId + 1,
     phase: 'result',
     currentBid: 0,
     leaderId: null,
@@ -900,6 +903,7 @@ export function reducer(s: RoomState, action: Action): RoomState {
       const openSecs = lotSeconds(s)
       const withAnnouncement: RoomState = {
         ...s,
+        lotId: s.lotId + 1,
         players: drawn.players,
         seed: drawn.seed,
         phase: 'live',

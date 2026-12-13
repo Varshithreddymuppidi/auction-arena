@@ -107,6 +107,8 @@ export type RoomState = {
   introduction?: SetIntroduction
   serverTime?: number
   lotIndex: number
+  /** Monotonic in a room, including new auctions after reset. */
+  lotId: number
   currentBid: number
   leaderId: string | null
   seconds: number
@@ -147,8 +149,8 @@ export type Action =
   | { type: 'CLEAR_ANNOUNCEMENT' }
 
 export type ClientMessage =
-  | { type: 'CREATE_ROOM'; clientId: string; name: string }
-  | { type: 'JOIN_ROOM'; roomCode: string; clientId: string; name: string; credential?: string }
+  | { type: 'CREATE_ROOM'; clientId: string; name: string; clockUpdates?: boolean }
+  | { type: 'JOIN_ROOM'; roomCode: string; clientId: string; name: string; credential?: string; clockUpdates?: boolean }
   | { type: 'SET_NAME'; name: string }
   | { type: 'LEAVE_ROOM' }
   | { type: 'SELECT_TEAM'; teamId: string | null }
@@ -159,12 +161,13 @@ export type ClientMessage =
   | { type: 'START' }
   | { type: 'TOGGLE_PAUSE' }
   | { type: 'RESET' }
-  | { type: 'BID' }
-  | { type: 'PASS' }
+  | { type: 'BID'; lotId?: number }
+  | { type: 'PASS'; lotId?: number }
   | { type: 'CHAT'; text: string }
   | { type: 'PING' }
 
 export type ServerMessage =
+  | { type: 'CLOCK'; roomCode: string; lotId: number; seconds: number; serverTime: number }
   | { type: 'PRIVATE_CREDENTIAL'; roomCode: string; participantId: string; role: 'host' | 'participant'; credential: string }
   | { type: 'ROOM_STATE'; state: RoomState }
   | { type: 'ERROR'; code: string; message: string }

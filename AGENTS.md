@@ -53,6 +53,10 @@ Auction Arena is a **real-time multiplayer IPL player auction web app** built pr
 - `docs/DEPLOYMENT.md` — Deployment plan (why not Vercel; Railway/Fly/Render/VPS options, constraints, checklists).
 - `Dockerfile` / `.dockerignore` / `.node-version` — Production container (Node 22) and runtime pin.
 
+## Local stability checks
+
+Browser BID/PASS messages include the rendered lotId. Opted-in sockets receive CLOCK for countdown-only changes and full snapshots on other transitions. Preserve both credential checks and legacy snapshot delivery. Run `scripts/audit-auction.mjs` (full Mini), `--parallel` (5 and 10 clients), `--network` (delayed delivery and reconnects) and `scripts/audit-performance.mjs` with Node strip-types and Playwright after building. They only target temporary loopback servers.
+
 ## Final reactions
 
 Use the shared canTeamPass selector for the stage and compact bid bar. All participants see server time and progress, while clock edits remain host-only. Run `node --experimental-strip-types scripts/check-multiplayer.mjs` after a build to check three isolated browser sessions, including reconnects and results.
