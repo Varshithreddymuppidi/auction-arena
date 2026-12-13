@@ -3,4 +3,10 @@
   <url>
     <loc>https://auction-arena-production-226e4545.up.railway.app/</loc>
   </url>
+  <url><loc>https://auction-arena-production-226e4545.up.railway.app/players</loc></url>
+  <url><loc>https://auction-arena-production-226e4545.up.railway.app/mini-auction-players</loc></url>
+  <url><loc>https://auction-arena-production-226e4545.up.railway.app/mega-auction-players</loc></url>
+  <url><loc>https://auction-arena-production-226e4545.up.railway.app/how-to-play</loc></url>
+  <url><loc>https://auction-arena-production-226e4545.up.railway.app/auction-rules</loc></url>
+  <url><loc>https://auction-arena-production-226e4545.up.railway.app/about</loc></url>
 </urlset>

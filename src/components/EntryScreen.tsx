@@ -1,3 +1,4 @@
+import { PublicFooter } from './PublicFooter.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Gavel, Link2, Moon, ShieldCheck, Sun, Trophy, Users } from 'lucide-react'
 import type { ConnectionStatus } from '../hooks/useMultiplayerRoom.ts'
@@ -60,6 +61,7 @@ export function EntryScreen({
   const visibleError = validationError ?? error
 
   return (
+    <>
     <main className="entry-screen">
       <header className="entry-header">
         <div className="brand-lockup">
@@ -228,5 +230,7 @@ export function EntryScreen({
         </section>
       </section>
     </main>
+    <PublicFooter />
+    </>
   )
 }

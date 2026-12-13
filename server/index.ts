@@ -8,12 +8,15 @@ import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import * as Sentry from '@sentry/node'
 import { RoomManager } from './roomManager.ts'
+import { publicPage } from '../src/domain/publicRoutes.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT_DIR = path.resolve(__dirname, '..')
 const DIST_DIR = path.join(ROOT_DIR, 'dist')
 
 const MIME_TYPES: Record<string, string> = {
+  '.xml': 'application/xml; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -60,6 +63,10 @@ export function createAuctionServer(options: AuctionServerOptions = {}) {
 
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
+    // Prevent private auction invitation URLs from being indexed.
+if (url.searchParams.has('room')) {
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow')
+}
     res.setHeader('Access-Control-Allow-Origin', '*')
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Admin-Token')
@@ -109,7 +116,8 @@ export function createAuctionServer(options: AuctionServerOptions = {}) {
 
     // Serve built frontend in production when dist/ exists
     if (existsSync(DIST_DIR)) {
-      const requested = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '')
+      const page = publicPage(url.pathname)
+      const requested = page ? page + '.html' : url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '')
       const candidate = path.resolve(DIST_DIR, requested)
       const safeInsideDist = candidate.startsWith(DIST_DIR + path.sep) || candidate === path.join(DIST_DIR, 'index.html')
       const filePath = safeInsideDist && existsSync(candidate) && statSync(candidate).isFile()

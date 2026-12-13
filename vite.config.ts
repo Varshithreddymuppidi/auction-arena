@@ -1,11 +1,46 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { publicPage, publicRoutes, type PublicPage } from './src/domain/publicRoutes.ts'
+import { renderPage, footer } from './src/site/render.tsx'
+
+const production = 'https://auction-arena-production-226e4545.up.railway.app'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
+  const site = new URL(env.SITE_ORIGIN || production)
+  if (!/^https?:$/.test(site.protocol)) throw new Error('Invalid SITE_ORIGIN')
+  const head = readFileSync('index.html', 'utf8').split('<!-- page metadata -->')[0]
+  const render = (slug: PublicPage) => renderPage(slug, site.origin, head)
 
   return {
-    plugins: [react()],
+    plugins: [react(), {
+      name: 'public-pages',
+      transformIndexHtml(html) {
+        return html.replaceAll(production, site.origin).replace('<!-- public links -->', footer)
+      },
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          const slug = publicPage(req.url?.split('?')[0] ?? '')
+          if (!slug) return next()
+          res.setHeader('Content-Type', 'text/html; charset=utf-8')
+          res.end(render(slug))
+        })
+      },
+      generateBundle() {
+        for (const slug of Object.keys(publicRoutes) as PublicPage[]) {
+          this.emitFile({ type: 'asset', fileName: slug + '.html', source: render(slug) })
+        }
+      },
+      writeBundle(options) {
+        if (site.origin === production || !options.dir) return
+        for (const name of ['sitemap.xml', 'robots.txt']) {
+          const path = join(options.dir, name)
+          writeFileSync(path, readFileSync(path, 'utf8').replaceAll(production, site.origin))
+        }
+      },
+    }],
     define: {
       __POSTHOG_KEY__: JSON.stringify(env.POSTHOG_KEY || ''),
       __POSTHOG_HOST__: JSON.stringify(env.POSTHOG_HOST || ''),

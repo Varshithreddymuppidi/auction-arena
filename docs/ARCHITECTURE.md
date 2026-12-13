@@ -3,6 +3,14 @@
 ## Overview
 Auction Arena uses an **authoritative server architecture**. All mutable auction state lives in `server/roomManager.ts`, which wraps the pure domain reducer in `src/domain/auction.ts`. Clients never mutate auction state directly; they send typed intent messages over WebSocket (`/ws`) and render the latest authoritative `RoomState` broadcast by the server.
 
+## Public content
+
+The Vite plugin in `vite.config.ts` renders `src/site/content.ts` and `render.tsx` with React static markup in development and emits one HTML file per public route during builds. The shared head comes from the part of `index.html` before the page metadata marker. The Node server resolves only paths listed in `src/domain/publicRoutes.ts` (with an optional trailing slash) after API handling. Invitations at `/?room=…` still load the application. EntryScreen and the homepage noscript fallback share PublicFooter with these documents.
+
+The directories use full initial room pools from the reducer without creating server rooms. Classification runs before Mega overwrites the source set codes. Only public player fields reach the generated HTML. The directory script filters existing rows locally. No game bootstrap or monitoring SDK runs on these documents.
+
+Set `SITE_ORIGIN` at build time (Docker build argument) to replace the Railway origin in canonical links, Open Graph URLs and built sitemap and robots files. Rebuild after changing it. Keep reviewed, indexable routes in `public/sitemap.xml`. Privacy, terms and contact carry noindex until the owner reviews the drafts and supplies a contact channel. Run `npm test` and `npm run build` to check the page inventory and generated rosters.
+
 ## Room Lifecycle
 1. **Create Room** (WS `CREATE_ROOM`):
    - Generates a unique 6-character uppercase room code (alphabet `ABCDEFGHJKMNPQRSTUVWXYZ23456789`, avoiding `0/O/1/I/L`).

@@ -1,0 +1,19 @@
+.site-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 8px;
+  border-top: 1px solid var(--line, #d8d3c8);
+}
+.site-footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 9px;
+  font: 600 13px 'DM Sans', system-ui, sans-serif;
+  color: var(--emerald, #155b3b);
+  text-decoration: none;
+}
+.site-footer a:hover { text-decoration: underline; }
