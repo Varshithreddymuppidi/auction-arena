@@ -35,11 +35,13 @@
   place-items: center;
   background: radial-gradient(ellipse at top, #216646, #092f24);
   color: #fffdf8;
-  min-height: 220px;
+  min-height: clamp(280px, 52dvh, 520px);
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
 .reaction-screen video { width: 100%; height: clamp(280px, 52dvh, 520px); background: #111; object-fit: contain; }
 .reaction-replay { position: absolute; top: 8px; right: 8px; }
-.reaction-poster { display: grid; justify-items: center; text-align: center; gap: 12px; padding: 26px; }
+.reaction-poster { display: grid; justify-items: center; text-align: center; gap: 12px; padding: 54px 16px 16px; overflow-wrap: anywhere; }
 .reaction-poster strong { font: 800 36px/1 var(--display); text-transform: uppercase; }
 .reaction-poster span { max-width: 32ch; line-height: 1.5; font-size: 16px; }
 .reaction-last .reaction-screen { background: radial-gradient(ellipse at top, #993f29, #431e20); }

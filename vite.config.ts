@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { reactionKeys } from './src/domain/rankMemes.ts'
 import { join } from 'node:path'
 import { publicPage, publicRoutes, type PublicPage } from './src/domain/publicRoutes.ts'
 import { renderPage, footer } from './src/site/render.tsx'
@@ -34,6 +35,15 @@ export default defineConfig(({ mode }) => {
         }
       },
       writeBundle(options) {
+        const dir = options.dir
+        if (dir) {
+          const missing = reactionKeys.filter(key => !['mp4', 'webm'].some(ext => {
+            const file = statSync(join(dir, 'memes', key + '.' + ext), { throwIfNoEntry: false })
+            return file?.isFile() && file.size > 0
+          }))
+          if (missing.length) this.warn('Missing rank videos in dist/memes: ' + missing.join(', ') +
+            '. Add licensed .mp4 or .webm files to public/memes/ and rebuild.')
+        }
         if (site.origin === production || !options.dir) return
         for (const name of ['sitemap.xml', 'robots.txt']) {
           const path = join(options.dir, name)

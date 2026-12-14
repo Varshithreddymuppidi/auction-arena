@@ -13,7 +13,9 @@ export function MemeVideo({ meme }: { meme: ReturnType<typeof rankMeme> }) {
     video.current?.pause()
     video.current = node
   }, [])
-  const [failed, setFailed] = useState(false)
+  const [source, setSource] = useState<string | null>(meme.src)
+  const failed = source === null
+  const [started, setStarted] = useState(false)
   const [ready, setReady] = useState(false)
   const Icon = meme.key === 'first' ? Trophy : Radio
 
@@ -24,16 +26,21 @@ export function MemeVideo({ meme }: { meme: ReturnType<typeof rankMeme> }) {
       <span>{meme.caption}</span>
       {failed && <small>Video unavailable · Showing caption</small>}
     </div>}
-    {!failed && <video ref={attach} src={meme.src} muted playsInline controls
+    {source && <video key={source} ref={attach} src={source} muted playsInline controls preload="metadata"
       autoPlay={typeof window !== 'undefined' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches}
       aria-label={meme.title} onLoadedMetadata={() => setReady(true)}
-      onError={() => setFailed(true)} hidden={!ready} />}
-    {ready && !failed && <button type="button" className="reaction-replay" onClick={() => {
+      onPlaying={() => setStarted(true)}
+      onError={() => {
+        setReady(false)
+        setStarted(false)
+        setSource(source === meme.src ? meme.webm : null)
+      }} hidden={!ready} />}
+    {!failed && <button type="button" className="reaction-replay" onClick={() => {
       const clip = video.current
       if (!clip) return
-      clip.currentTime = 0
+      if (started) clip.currentTime = 0
       void clip.play().catch(() => { /* Native controls remain available. */ })
-    }}><RefreshCw size={14} /> Replay</button>}
+    }}><RefreshCw size={14} /> {started ? 'Replay' : 'Play'}</button>}
   </div>
 }
 
@@ -86,7 +93,7 @@ export default function RankMeme({ reports, myTeamId }: { reports: Reports; myTe
             : myTeamId && <button type="button" onClick={() => setSelected(undefined)}>My result</button>}
         </div>
       </div>
-      <MemeVideo key={team.id} meme={meme} />
+      <MemeVideo key={team.id + meme.key} meme={meme} />
     </div>
     <div id="reaction-board" hidden={!expanded}>
       <h3>Final leaderboard</h3>

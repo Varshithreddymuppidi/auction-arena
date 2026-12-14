@@ -197,7 +197,7 @@ After building, run `node --experimental-strip-types scripts/check-multiplayer.m
 
 AuctionRoom lazy-loads AuctionResults only at completion. RankMeme uses the shared analytics team order, including existing tie breaks, and shows the local participant?s team first. Spectators start on the highest ranked team. One keyed player is mounted at a time. Switching pauses the old clip and starts muted where allowed. Reduced motion disables autoplay and the winner animation. Text reactions remain available without assets. Sharing uses only the team, place, team count, average rating, caption and home URL.
 
-Supply licensed MP4s under public/memes/ and rebuild. The matching Instagram reference IDs are listed for editorial context only.
+Track licensed clips in public/memes/ and rebuild. Vite warns for each slot without a nonempty MP4 or WebM in dist/memes/. Docker copies this directory with dist. The selected rank tries MP4 first, then the same filename with .webm on media error. Both support byte ranges. A Play button works before metadata arrives, including when reduced motion disables autoplay. If both sources fail, the caption remains and sharing stays available. The matching Instagram reference IDs are listed for editorial context only.
 
 | File | Reference |
 | --- | --- |

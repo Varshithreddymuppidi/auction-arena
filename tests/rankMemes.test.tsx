@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { rankMeme } from '../src/domain/rankMemes.ts'
 import { createInitialRoomState, getAuctionAnalytics } from '../src/domain/auction.ts'
-import { MemeVideo } from '../src/components/RankMeme.tsx'
+import RankMeme, { MemeVideo } from '../src/components/RankMeme.tsx'
 import { serveMeme } from '../server/memes.ts'
 
 describe('one reaction per rank', () => {
@@ -27,6 +27,8 @@ describe('one reaction per rank', () => {
     test(total + ' participants', () => {
       const results = Array.from({ length: total }, (_, i) => rankMeme(i + 1, total))
       expect(results.map(result => result.key).join(' ')).toEqual(order)
+      expect(results.map(r => [r.src, r.webm])).toEqual(order.split(' ').map(key =>
+        ['/memes/' + key + '.mp4', '/memes/' + key + '.webm']))
       expect(new Set(results.filter(r => r.key === 'middle').map(r => r.src)).size).toBeLessThanOrEqual(1)
     })
   })
@@ -37,10 +39,10 @@ describe('one reaction per rank', () => {
   })
 })
 
-test('participants see the same team assignments across serialised room snapshots, including ties', () => {
+test.each([3, 4, 5, 6, 7])('%i participants see consistent ranks across snapshots, including ties', total => {
   const state = createInitialRoomState({ hostId: 'host', hostName: 'Host' })
   state.phase = 'complete'
-  state.participants = state.teams.slice(0, 7).map((team, i) => ({
+  state.participants = state.teams.slice(0, total).map((team, i) => ({
     ...state.participants[0], id: String(i), name: 'Owner ' + i, teamId: team.id, connected: i !== 3,
   }))
   const standings = (snapshot: typeof state) => {
@@ -50,7 +52,14 @@ test('participants see the same team assignments across serialised room snapshot
   const peer = JSON.parse(JSON.stringify(state))
   peer.participants.reverse()
   expect(standings(peer)).toEqual(standings(state))
-  expect(standings(peer)).toHaveLength(7)
+  expect(standings(peer)).toHaveLength(total)
+  const reports = getAuctionAnalytics(peer).teams
+  getAuctionAnalytics(state).teams.forEach(({ team }, index) => {
+    const html = renderToStaticMarkup(<RankMeme reports={reports} myTeamId={team.id} />)
+    expect(html).toContain('<strong>#' + (index + 1) + '</strong>')
+    expect(html).toContain('src="' + rankMeme(index + 1, total).src + '"')
+    expect(html.match(/<video/g)).toHaveLength(1)
+  })
 })
 
 test('caption is present before any media loads', () => {
@@ -75,6 +84,24 @@ test('missing files return 404 and local clips support byte ranges', async () =>
     expect(response.status).toBe(206)
     expect(response.headers.get('content-type')).toBe('video/mp4')
     expect(await response.text()).toBe('2345')
+    expect(response.headers.get('content-range')).toBe('bytes 2-5/10')
+    const webm = url.replace('.mp4', '.webm')
+    writeFileSync(join(dir, 'memes', 'first.webm'), '')
+    expect((await fetch(webm)).status).toBe(404)
+    writeFileSync(join(dir, 'memes', 'first.webm'), 'abcdefghij')
+    const head = await fetch(webm, { method: 'HEAD' })
+    expect(head.status).toBe(200)
+    expect(head.headers.get('accept-ranges')).toBe('bytes')
+    expect(head.headers.get('content-length')).toBe('10')
+    expect(head.headers.get('content-type')).toBe('video/webm')
+    for (const range of ['bytes=-3', 'bytes=7-']) {
+      const tail = await fetch(webm, { headers: { Range: range } })
+      expect(tail.status).toBe(206)
+      expect(await tail.text()).toBe('hij')
+    }
+    const invalid = await fetch(webm, { headers: { Range: 'bytes=10-' } })
+    expect(invalid.status).toBe(416)
+    expect(invalid.headers.get('content-range')).toBe('bytes */10')
   } finally {
     server.close()
     rmSync(dir, { recursive: true })

@@ -1,5 +1,6 @@
 // Optional browser smoke test after npm run build. Requires Playwright Chromium.
 import assert from 'node:assert/strict'
+import { unlinkSync, writeFileSync } from 'node:fs'
 import { createAuctionServer } from '../server/index.ts'
 import { createInitialRoomState, getAuctionAnalytics } from '../src/domain/auction.ts'
 import { rankMeme } from '../src/domain/rankMemes.ts'
@@ -9,6 +10,8 @@ const browser = await chromium.launch()
 const { server } = createAuctionServer()
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 const origin = 'http://127.0.0.1:' + server.address().port
+const fixture = new URL('../dist/memes/browser-test.webm', import.meta.url)
+let fixtureCreated = false
 try {
   const page = await browser.newPage({ viewport: { width: 360, height: 800 } })
   page.setDefaultTimeout(6000)
@@ -21,7 +24,7 @@ try {
     if (!url.startsWith(origin)) return route.abort()
     if (url.includes('/memes/')) {
       requests++
-      if (clip) return route.fulfill({ contentType: 'video/webm', body: clip })
+      if (fixtureCreated && url.endsWith('.webm')) return route.continue({ url: origin + '/memes/browser-test.webm' })
       return route.fulfill({ status: 404 })
     }
     return route.continue()
@@ -92,10 +95,19 @@ try {
     recorder.stop()
     return data
   }))
+  // Exercise production streaming with the browser fixture, never overwrite a deployed clip.
+  writeFileSync(fixture, clip, { flag: 'wx' })
+  fixtureCreated = true
+  const response = await fetch(origin + '/memes/browser-test.webm', { headers: { Range: 'bytes=0-15' } })
+  assert.equal(response.status, 206)
+  assert.equal(response.headers.get('content-type'), 'video/webm')
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), clip.subarray(0, 16))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await entries.first().click()
   const video = page.locator('.reactions video')
   await video.waitFor()
   assert(await video.evaluate(el => el.muted && el.controls))
+  assert(await video.evaluate(el => el.paused && !el.autoplay))
   await video.evaluate(el => { el.pause(); el.muted = false })
   await page.click('.reaction-replay')
   assert(await video.evaluate(el => !el.paused))
@@ -109,4 +121,5 @@ try {
 } finally {
   await browser.close()
   server.close()
+  if (fixtureCreated) unlinkSync(fixture)
 }

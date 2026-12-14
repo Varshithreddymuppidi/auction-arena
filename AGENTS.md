@@ -59,6 +59,8 @@ Browser BID/PASS messages include the rendered lotId. Opted-in sockets receive C
 
 ## Final reactions
 
+Use licensed MP4 (preferred) or WebM clips with identical rank stems. Check build warnings for missing slots. The results smoke test temporarily serves a browser-generated WebM from dist/memes/ on loopback and removes it on exit.
+
 Use the shared canTeamPass selector for the stage and compact bid bar. All participants see server time and progress, while clock edits remain host-only. Run `node --experimental-strip-types scripts/check-multiplayer.mjs` after a build to check three isolated browser sessions, including reconnects and results.
 
 The complete phase lazy-loads AuctionResults and RankMeme. Preserve getAuctionAnalytics order and averageRating. Use src/domain/rankMemes.ts for reaction slots and licensed local MP4 files under public/memes/. Run node --experimental-strip-types scripts/check-results.mjs after building with Playwright Chromium available.
