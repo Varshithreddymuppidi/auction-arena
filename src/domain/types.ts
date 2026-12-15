@@ -149,8 +149,8 @@ export type Action =
   | { type: 'CLEAR_ANNOUNCEMENT' }
 
 export type ClientMessage =
-  | { type: 'CREATE_ROOM'; clientId: string; name: string; clockUpdates?: boolean }
-  | { type: 'JOIN_ROOM'; roomCode: string; clientId: string; name: string; credential?: string; clockUpdates?: boolean }
+  | { type: 'CREATE_ROOM'; clientId: string; name: string; clockUpdates?: boolean; auctionMetrics?: boolean }
+  | { type: 'JOIN_ROOM'; roomCode: string; clientId: string; name: string; credential?: string; clockUpdates?: boolean; auctionMetrics?: boolean }
   | { type: 'SET_NAME'; name: string }
   | { type: 'LEAVE_ROOM' }
   | { type: 'SELECT_TEAM'; teamId: string | null }
@@ -167,6 +167,7 @@ export type ClientMessage =
   | { type: 'PING' }
 
 export type ServerMessage =
+  | { type: 'AUCTION_METRIC'; event: 'auction_started' | 'auction_completed'; participants: number }
   | { type: 'CLOCK'; roomCode: string; lotId: number; seconds: number; serverTime: number }
   | { type: 'PRIVATE_CREDENTIAL'; roomCode: string; participantId: string; role: 'host' | 'participant'; credential: string }
   | { type: 'ROOM_STATE'; state: RoomState }

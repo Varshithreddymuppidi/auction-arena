@@ -8,8 +8,12 @@ import { renderPage, footer } from './src/site/render.tsx'
 
 const production = 'https://auction-arena-production-226e4545.up.railway.app'
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
+  const productionBuild = command === 'build' && mode === 'production'
   const env = loadEnv(mode, process.cwd(), '')
+  if (productionBuild && env.POSTHOG_KEY && !env.POSTHOG_KEY.startsWith('phc_')) {
+    throw new Error('POSTHOG_KEY must be a public project token')
+  }
   const site = new URL(env.SITE_ORIGIN || production)
   if (!/^https?:$/.test(site.protocol)) throw new Error('Invalid SITE_ORIGIN')
   const head = readFileSync('index.html', 'utf8').split('<!-- page metadata -->')[0]
@@ -52,9 +56,9 @@ export default defineConfig(({ mode }) => {
       },
     }],
     define: {
-      __POSTHOG_KEY__: JSON.stringify(env.POSTHOG_KEY || ''),
+      __POSTHOG_KEY__: JSON.stringify(productionBuild ? env.POSTHOG_KEY || '' : ''),
       __POSTHOG_HOST__: JSON.stringify(env.POSTHOG_HOST || ''),
-      __SENTRY_DSN__: JSON.stringify(env.SENTRY_DSN || ''),
+      __SENTRY_DSN__: JSON.stringify(productionBuild ? env.SENTRY_FRONTEND_DSN || env.SENTRY_DSN || '' : ''),
     },
     server: {
       proxy: {

@@ -6,6 +6,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
+import { errorOptions } from '../src/domain/errorPrivacy.ts'
 import * as Sentry from '@sentry/node'
 import { RoomManager } from './roomManager.ts'
 import { publicPage } from '../src/domain/publicRoutes.ts'
@@ -36,7 +37,7 @@ function tokensMatch(supplied: string, expected: string): boolean {
 }
 
 export type AuctionServerOptions = {
-  /** Token required for /api/stats?detail=1. Defaults to $ADMIN_TOKEN. */
+  /** Token required for all /api/stats requests. Defaults to $ADMIN_TOKEN. */
   adminToken?: string
 }
 
@@ -45,20 +46,25 @@ export function createAuctionServer(options: AuctionServerOptions = {}) {
   const adminToken = options.adminToken ?? process.env.ADMIN_TOKEN ?? ''
 
   // Optional server-side error reporting; fail-closed like the client SDK.
-  if (process.env.SENTRY_DSN) {
-    try { Sentry.init({ dsn: process.env.SENTRY_DSN }) } catch { /* monitoring is optional */ }
+  const dsn = process.env.SENTRY_BACKEND_DSN || process.env.SENTRY_DSN
+  if (process.env.NODE_ENV === 'production' && dsn && !Sentry.isInitialized()) {
+    try {
+      Sentry.init({
+        dsn, ...errorOptions,
+        enableOpenTelemetrySetup: false,
+        defaultIntegrations: false,
+        integrations: [Sentry.onUncaughtExceptionIntegration(), Sentry.onUnhandledRejectionIntegration()],
+      })
+    } catch { /* Optional diagnostics must not prevent startup. */ }
   }
 
-  function isStatsDetailAuthorized(req: IncomingMessage): boolean {
-    if (adminToken) {
+  function isStatsAuthorized(req: IncomingMessage): boolean {
+    if (adminToken.trim()) {
       const header = req.headers.authorization ?? ''
       const supplied = header.startsWith('Bearer ') ? header.slice(7) : (req.headers['x-admin-token'] as string | undefined) ?? ''
       return supplied.length > 0 && tokensMatch(supplied, adminToken)
     }
-    // No token configured: detail is loopback-only (local dev / platform
-    // healthchecks from the same host), never publicly enumerable.
-    const remote = req.socket.remoteAddress ?? ''
-    return remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1'
+    return false
   }
 
   const server = createServer((req, res) => {
@@ -85,9 +91,10 @@ if (url.searchParams.has('room')) {
 
     if (req.method === 'GET' && url.pathname === '/api/stats') {
       const wantsDetail = url.searchParams.get('detail') === '1'
-      if (wantsDetail && !isStatsDetailAuthorized(req)) {
+      res.setHeader('Cache-Control', 'no-store')
+      if (!isStatsAuthorized(req)) {
         res.writeHead(401, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ error: 'Admin token required for live-room detail. Set ADMIN_TOKEN on the server and send Authorization: Bearer <token>.' }))
+        res.end(JSON.stringify({ error: 'Unauthorized' }))
         return
       }
       const snapshot = manager.getTelemetrySnapshot()

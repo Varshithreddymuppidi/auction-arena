@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ClientMessage, RoomState, ServerMessage } from '../domain/types.ts'
-import { trackEvent } from '../monitoring.ts'
+import { connectionEvents, hasConsent, trackEvent } from '../analytics.ts'
 
 const CLIENT_ID_KEY = 'auction_arena_client_id'
 const PLAYER_NAME_KEY = 'auction_arena_player_name'
@@ -129,7 +129,7 @@ export function useMultiplayerRoom() {
   }, [])
 
   const connectAndSend = useCallback(
-    (initialMessage: ClientMessage, isReconnect = false) => {
+    (initialMessage: ClientMessage, isReconnect = false, restoring = false) => {
       clearTimers()
       if (wsRef.current) {
         manualLeaveRef.current = true
@@ -141,6 +141,8 @@ export function useMultiplayerRoom() {
       setStatus(isReconnect ? 'reconnecting' : 'connecting')
       if (!isReconnect) setError(null)
 
+      const metrics = connectionEvents(!restoring && !isReconnect && initialMessage.type === 'JOIN_ROOM',
+        !isReconnect && initialMessage.type === 'CREATE_ROOM')
       let opened = false
       let retried = false
       const attempt = () => {
@@ -153,7 +155,7 @@ export function useMultiplayerRoom() {
           setStatus('connected')
           const intent = pendingIntentRef.current
           if (intent) {
-            ws.send(JSON.stringify({ ...intent, clockUpdates: true }))
+            ws.send(JSON.stringify({ ...intent, clockUpdates: true, auctionMetrics: hasConsent() }))
             pendingIntentRef.current = null
           }
           pingTimerRef.current = window.setInterval(() => {
@@ -171,8 +173,10 @@ export function useMultiplayerRoom() {
               if (msg.participantId === clientId) {
                 saveCredential(msg.roomCode, msg.participantId, msg.credential)
                 activeRoomRef.current = { roomCode: msg.roomCode, name: playerNameRef.current }
-                trackEvent(msg.role === 'host' ? 'room_created' : 'room_joined', { role: msg.role })
+                metrics.accepted()
               }
+            } else if (msg.type === 'AUCTION_METRIC') {
+              trackEvent(msg.event, msg.participants)
             } else if (msg.type === 'CLOCK') {
               setError(null)
               setRoomState(previous => previous?.roomCode === msg.roomCode &&
@@ -180,6 +184,7 @@ export function useMultiplayerRoom() {
                 ? { ...previous, seconds: msg.seconds, serverTime: msg.serverTime }
                 : previous)
             } else if (msg.type === 'ROOM_STATE') {
+              metrics.accepted()
               setRoomState(msg.state)
               setError(null)
               const self = msg.state.participants.find(p => p.id === clientId)
@@ -194,7 +199,7 @@ export function useMultiplayerRoom() {
                 // Ignore storage failures
               }
             } else if (msg.type === 'ERROR') {
-              trackEvent('room_error', { code: msg.code })
+              metrics.rejected()
               setError(msg.message)
               if (msg.code === 'AUTHENTICATION_FAILED') {
                 const failedRoomCode = activeRoomRef.current?.roomCode ??
@@ -248,8 +253,8 @@ export function useMultiplayerRoom() {
             return
           }
           const active = activeRoomRef.current
+          metrics.closed(opened && !!active)
           if (active) {
-            trackEvent('socket_reconnect_scheduled')
             setStatus('reconnecting')
             reconnectTimerRef.current = window.setTimeout(() => {
               connectAndSend(
@@ -296,7 +301,7 @@ export function useMultiplayerRoom() {
         clientId,
         name: savedName,
         credential: readCredential(targetRoom, clientId),
-      })
+      }, false, true)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -324,6 +329,7 @@ export function useMultiplayerRoom() {
       const cleanCode = roomCode.trim().toUpperCase()
       const cleanName = name.trim() || 'Manager'
       if (!cleanCode) {
+        trackEvent('room_join_failed')
         setError('Enter a room code to join.')
         return
       }
@@ -341,7 +347,7 @@ export function useMultiplayerRoom() {
   )
 
   const leaveRoom = useCallback(() => {
-    trackEvent('room_left')
+    if (activeRoomRef.current) trackEvent('room_left')
     manualLeaveRef.current = true
     clearTimers()
     const socket = wsRef.current
@@ -394,7 +400,6 @@ export function useMultiplayerRoom() {
         }
         return
       }
-      if (message.type === 'START') trackEvent('auction_started')
       ws.send(JSON.stringify(message))
     },
     [clientId, connectAndSend],

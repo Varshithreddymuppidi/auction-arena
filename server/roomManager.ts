@@ -68,6 +68,7 @@ function hasValidAuctionSetup(state: RoomState): boolean {
 
 type SocketMeta = {
   clockUpdates: boolean
+  auctionMetrics: boolean
   roomCode: string
   clientId: string
   authenticated: boolean
@@ -151,7 +152,7 @@ export class RoomManager {
     return { activePlayers, activeSockets, activeRooms: this.rooms.size }
   }
 
-  /** Aggregate counters only - safe to expose without a token (see /api/stats). */
+  /** Aggregate counters only - authenticated operators only (see /api/stats). */
   getTelemetrySnapshot() {
     const counts = this.liveCounts()
     return { ...this.telemetry.snapshot(counts.activePlayers, counts.activeRooms), activeSockets: counts.activeSockets }
@@ -190,7 +191,22 @@ export class RoomManager {
   }
 
   private notePhaseTransition(phaseBefore: RoomState['phase'], room: RoomRecord) {
-    if (phaseBefore !== 'complete' && room.state.phase === 'complete') this.telemetry.matchCompleted()
+    const { phase, participants, hostId } = room.state
+    const started = phaseBefore === 'lobby' && phase === 'live'
+    const completed = phaseBefore !== 'complete' && phase === 'complete'
+    if (!started && !completed) return
+    if (completed) this.telemetry.matchCompleted()
+    // Only one consenting host socket. Never replay on snapshots or reconnect.
+    for (const ws of room.sockets.get(hostId) ?? []) {
+      if (ws.readyState !== 1 || !this.socketMeta.get(ws)?.auctionMetrics) continue
+      try {
+        send(ws, {
+          type: 'AUCTION_METRIC', event: started ? 'auction_started' : 'auction_completed',
+          participants: participants.filter(player => player.teamId).length,
+        })
+      } catch { /* A closing analytics socket cannot block room updates. */ }
+      break
+    }
   }
 
   private createRoom(hostId: string, hostName: string): { state: RoomState; credential: string } {
@@ -248,7 +264,7 @@ export class RoomManager {
       this.detachSocket(ws)
       const created = this.createRoom(clientId, typeof msg.name === 'string' ? msg.name : 'Host')
       const room = this.rooms.get(created.state.roomCode)!
-      this.attachSocket(room, clientId, ws, room.hostCredentialHash!, msg.clockUpdates === true)
+      this.attachSocket(room, clientId, ws, room.hostCredentialHash!, msg.clockUpdates === true, msg.auctionMetrics === true)
       send(ws, {
         type: 'PRIVATE_CREDENTIAL',
         roomCode: created.state.roomCode,
@@ -307,7 +323,7 @@ export class RoomManager {
         send(ws, { type: 'ERROR', code: 'AUTHENTICATION_FAILED', message: 'Room credentials could not be verified.' })
         return
       }
-      this.attachSocket(room, clientId, ws, credentialHashForSocket, msg.clockUpdates === true)
+      this.attachSocket(room, clientId, ws, credentialHashForSocket, msg.clockUpdates === true, msg.auctionMetrics === true)
       if (credentialToDeliver) {
         send(ws, {
           type: 'PRIVATE_CREDENTIAL',
@@ -454,7 +470,7 @@ export class RoomManager {
     this.detachSocket(ws)
   }
 
-  private attachSocket(room: RoomRecord, clientId: string, ws: WebSocket, credentialHash: string, clockUpdates: boolean) {
+  private attachSocket(room: RoomRecord, clientId: string, ws: WebSocket, credentialHash: string, clockUpdates: boolean, auctionMetrics: boolean) {
     let set = room.sockets.get(clientId)
     if (!set) {
       set = new Set()
@@ -463,6 +479,7 @@ export class RoomManager {
     set.add(ws)
     this.socketMeta.set(ws, {
       clockUpdates,
+      auctionMetrics,
       roomCode: room.state.roomCode,
       clientId,
       authenticated: true,

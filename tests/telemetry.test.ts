@@ -26,7 +26,7 @@ describe('GET /api/stats', () => {
   const sockets: WebSocket[] = []
 
   afterEach(async () => {
-    for (const ws of sockets.splice(0)) ws.close()
+    for (const ws of sockets.splice(0)) ws.terminate()
     for (const srv of servers.splice(0)) {
       srv.manager.dispose()
       await new Promise<void>(resolve => srv.server.close(() => resolve()))
@@ -34,17 +34,18 @@ describe('GET /api/stats', () => {
   })
 
   async function startServer(adminToken?: string) {
-    const srv = createAuctionServer(adminToken ? { adminToken } : {})
+    const srv = createAuctionServer({ adminToken: adminToken ?? '' })
     servers.push(srv)
     await new Promise<void>(resolve => srv.server.listen(0, '127.0.0.1', () => resolve()))
     const { port } = srv.server.address() as { port: number }
     return { srv, base: `http://127.0.0.1:${port}` }
   }
 
-  it('serves aggregate counts publicly but gates live-room detail behind the admin token', async () => {
+  it('protects aggregate counts and live-room detail behind the admin token', async () => {
     const { srv, base } = await startServer('test-admin-secret')
 
-    const aggregate = await fetch(`${base}/api/stats`).then(r => r.json()) as Record<string, unknown>
+    expect((await fetch(`${base}/api/stats`)).status).toBe(401)
+    const aggregate = await fetch(`${base}/api/stats`, { headers: { 'X-Admin-Token': 'test-admin-secret' } }).then(r => r.json()) as Record<string, unknown>
     expect(aggregate).toMatchObject({ activeRooms: 0, activePlayers: 0, activeSockets: 0, totalConnections: 0 })
     expect(aggregate.rooms).toBeUndefined()
 
@@ -72,9 +73,15 @@ describe('GET /api/stats', () => {
     })
     ws.send(JSON.stringify({ type: 'CREATE_ROOM', clientId: 'stats-host', name: 'Stats Host' }))
     const credential = await credentialPromise
+    // Wait for the authoritative claim instead of relying on scheduler speed.
+    const claimed = new Promise<void>(resolve => {
+      ws.on('message', raw => {
+        const msg = JSON.parse(raw.toString())
+        if (msg.type === 'ROOM_STATE' && msg.state.participants[0]?.teamId === 'csk') resolve()
+      })
+    })
     ws.send(JSON.stringify({ type: 'SELECT_TEAM', teamId: 'csk' }))
-    // Let the server process the claim before reading stats.
-    await new Promise(resolve => setTimeout(resolve, 100))
+    await claimed
 
     const detail = await fetch(`${base}/api/stats?detail=1`, {
       headers: { Authorization: 'Bearer test-admin-secret' },
@@ -97,11 +104,12 @@ describe('GET /api/stats', () => {
     expect(health).toEqual({ ok: true })
   })
 
-  it('allows loopback detail when no admin token is configured (local dev)', async () => {
+  it.each(['', '?detail=1'])('denies loopback stats%s without configuration', async suffix => {
     const { base } = await startServer()
-    const res = await fetch(`${base}/api/stats?detail=1`)
-    expect(res.status).toBe(200)
-    const body = await res.json() as { rooms: unknown[] }
-    expect(body.rooms).toEqual([])
+    const res = await fetch(base + '/api/stats' + suffix, { headers: { Authorization: 'Bearer secret' } })
+    expect(res.status).toBe(401)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(await res.text()).not.toContain('secret')
+    expect((await fetch(base + '/api/health')).status).toBe(200)
   })
 })

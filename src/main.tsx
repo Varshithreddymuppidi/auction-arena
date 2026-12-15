@@ -4,8 +4,10 @@ import App from './App'
 import './styles.css'
 import './flags.css'
 import { applyTheme } from './hooks/useTheme.ts'
+import { initializeAnalytics } from './analytics.ts'
 import { initializeMonitoring, MonitoringBoundary } from './monitoring.ts'
 
+initializeAnalytics()
 initializeMonitoring()
 
 try {
