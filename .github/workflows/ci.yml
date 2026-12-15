@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify Auction Arena
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --no-audit
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Audit locked dependencies including development tools
+        run: npm audit --audit-level=high
+      - name: Build production image and check container health
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --tag auction-arena:ci .
+          container=$(docker run --detach --env PORT=8080 --publish 127.0.0.1::8080 auction-arena:ci)
+          trap 'docker rm --force "$container" >/dev/null' EXIT
+          address=$(docker port "$container" 8080/tcp)
+          for attempt in {1..30}; do
+            if [[ "$(docker inspect --format '{{.State.Running}}' "$container")" != true ]]; then
+              break
+            fi
+            if status=$(curl --silent --max-time 2 --output health.json --write-out '%{http_code}' "http://$address/api/health"); then
+              if [[ "$status" == 200 ]] && jq -e '.ok == true' health.json >/dev/null; then
+                echo "Container health check passed"
+                exit 0
+              fi
+              echo "Invalid health response (HTTP $status)" >&2
+              break
+            fi
+            sleep 1
+          done
+          docker logs "$container"
+          exit 1

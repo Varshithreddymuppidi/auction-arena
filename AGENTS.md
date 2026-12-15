@@ -19,18 +19,18 @@ Auction Arena is a **real-time multiplayer IPL player auction web app** built pr
   - In dev: Vite proxies `/ws` and `/api` to `http://localhost:3001` (same-origin WS works across LAN/mobile devices).
   - In prod: `server/index.ts` serves built `dist/` static assets plus `/api/*` and `/ws` from one port (`$PORT`, default 3001).
   - **Single-instance only**: rooms/sockets/timers are in-memory — never scale replicas, never deploy the backend to serverless (Vercel Functions). See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
-  - **Telemetry/stats**: `GET /api/stats` (aggregate counters, public) and `GET /api/stats?detail=1` (live rooms/users, gated by `ADMIN_TOKEN` bearer/`X-Admin-Token`, loopback-only when unset) backed by `server/telemetry.ts` (`ServerTelemetry`, owned by `RoomManager`); a throttled `[METRIC]` log line is emitted ≤1/min while players are live. Never expose credential hashes/tokens or raw clientIds here.
-- **Monitoring (optional, fail-closed, lazy-loaded)**: `posthog-js` (autocapture/pageview/performance + `room_created|room_joined|room_left|room_error|socket_reconnect_scheduled` events) and `@sentry/react` (ErrorBoundary) via `src/monitoring.ts`, plus `@sentry/node` init in `server/index.ts` when `SENTRY_DSN` is set. `POSTHOG_KEY`/`POSTHOG_HOST`/client `SENTRY_DSN` are **build-time** vars inlined by `vite.config.ts` (`define`, no `VITE_` prefix) — unset ⇒ no monitoring code ships; set ⇒ SDKs load as separate chunks. Monitoring must never break create/join/play.
+  - Both aggregate and detailed /api/stats require ADMIN_TOKEN even on loopback. Keep /api/health public. Never log credentials or include them in statistics.
+- Optional production monitoring uses explicit opt-in PostHog Capture requests and separate sanitized Sentry browser and server reporting. See docs/MONITORING-SETUP.md. Do not enable autocapture, replay or tracing.
 - **Shared Domain**: `src/domain/auction.ts` and `src/domain/types.ts` are pure, deterministic TypeScript modules used by both the server (authoritative engine) and client (selectors, analytics, UI types).
-- **Tests**: Vitest (`tests/auction.test.ts`, `tests/multiplayer.test.ts`, `tests/telemetry.test.ts` — 31 tests).
+- **Tests** Vitest runs every suite serially across files. Keep the WebSocket transport real and advance only the auction timers in the timed integration test.
 
 ## Commands
 - `npm run dev` — Starts both the multiplayer server (`PORT=3001`) and Vite dev server (`0.0.0.0:5173`).
 - `npm run server` — Runs the standalone Node multiplayer server (serves `dist/` in production).
 - `npm run build` — Type-checks (`tsc -b`) and builds client bundle (`vite build`).
-- `npm test` — Runs all Vitest test suites.
+- `npm run typecheck` checks the client, server, Vite config and tests. `npm test` runs all test files without retries.
 - `docker build -t auction-arena . && docker run --rm -p 3001:3001 auction-arena` — Production container (see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)).
-- `.github/workflows/deploy-railway.yml` — On push to `main`: test + build, then deploy to Railway via CLI (needs `RAILWAY_TOKEN` secret; see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) → CI/CD). Disable Railway's native GitHub auto-deploy if using this, to avoid double deploys.
+- CI and CodeQL run on pull requests, merge groups and main pushes. Dependabot checks npm and Actions weekly. Railway production is manual only. Disable native auto-deploy and get separate approval between auctions. See docs/DEPLOYMENT.md.
 
 ## Repository Map
 - `src/domain/publicRoutes.ts` lists public paths. Vite renders `src/site/` to standalone HTML and the production server serves those exact routes. Keep the public footer on EntryScreen and public documents only. Rebuild after data changes. Keep drafts out of `public/sitemap.xml` until reviewed.
@@ -42,18 +42,20 @@ Auction Arena is a **real-time multiplayer IPL player auction web app** built pr
 - `src/data/` — Official IPL 2027 dataset (`ipl2027.json`, `ipl2027.ts`, `teams.ts`, `players.ts`, `retained-valuations.json`).
 - `src/hooks/useMultiplayerRoom.ts` — WebSocket client hook with auto-reconnect, persistent `clientId`, room creation/joining, and URL `?room=` handling. Invariants: `connectAndSend` must not depend on `playerName` state (fresh-device socket-teardown bug — see ARCHITECTURE.md), and stale-socket events are ignored.
 - `src/App.tsx` — Entry (Create/Join), Room Lobby (Host settings + Team Picker + Share), and Mobile-first Live Auction Arena.
-- `src/monitoring.ts` — Optional PostHog/Sentry client monitoring: lazy dynamic imports, fail-closed, zero bundle cost when keys are unset (`initializeMonitoring`, `trackEvent`, `MonitoringBoundary`); wired in `src/main.tsx` + `useMultiplayerRoom` events.
+- src/analytics.ts handles consent and allowlisted events. One consenting host socket receives AUCTION_METRIC for confirmed starts and completions. src/monitoring.ts keeps a stable React boundary. src/domain/errorPrivacy.ts filters both Sentry clients. Run scripts/check-monitoring.mjs with the dummy build documented in docs/MONITORING-SETUP.md.
 - `src/components/HostSettingsPanel.tsx` — Shared host settings (mode, clock presets + custom seconds, pool size, purses, retained prices) used in the lobby and the live settings drawer; set helpers (`getPlayerSetLabel`, `getAuctionSets`, `getCurrentSetInfo`, `getUpcomingPlayers`) live in `src/domain/auction.ts` and power the current-set roster (Upcoming tab only; next player is drawn randomly during the auction, roster shown alphabetically).
 - `src/components/EntryScreen.tsx` / `LobbyScreen.tsx` / `SharedWaitingLobby.tsx` — Layered entry→setup→waiting lobby: EntryScreen step 1 (host name / guest code), `HostSetupSteps` + `PlayerJoinSteps` + `LobbyProgress` + `FranchisePicker` stepper in `LobbyScreen`, then the shared waiting lobby (Players/Settings/Rules tabs, invite share, host Start).
 - `src/styles.css` — Mobile-first design system (warm paper editorial palette `#f5f2ea` + auction emerald `#155b3b` + crisp tabular typography), with phone-width spacing, wrapping live controls, readable view tabs, and enlarged icon-action touch targets.
 - `server/roomManager.ts` — In-memory room store, server-side 1s auction clock & 2.6s lot-result advance timer, host authorization + per-room credential checks, reconnect handling; owns `ServerTelemetry` and exposes `getTelemetrySnapshot()` / `getLiveSnapshot()` for `/api/stats`.
 - `server/telemetry.ts` — In-memory server counters (connections, inbound messages with a 5s rolling rate, completed matches, uptime/RSS snapshot) and the throttled `[METRIC]` log line.
-- `server/index.ts` — HTTP + WebSocket server entrypoint; serves `GET /api/health`, `GET /api/stats` (+ token-gated `?detail=1`), `GET /api/rooms/:code`, static `dist/`, and `/ws`; optional `@sentry/node` init when `SENTRY_DSN` is set.
+- server/index.ts serves health, authenticated stats, room summaries, built assets and WebSockets. Production Sentry uses SENTRY_BACKEND_DSN or the legacy shared DSN.
 - `docs/ARCHITECTURE.md` — Architecture, protocol specification, mobile UI notes, and changelog.
 - `docs/DEPLOYMENT.md` — Deployment plan (why not Vercel; Railway/Fly/Render/VPS options, constraints, checklists).
 - `Dockerfile` / `.dockerignore` / `.node-version` — Production container (Node 22) and runtime pin.
 
 ## Local stability checks
+
+CI builds the production Dockerfile and checks GET /api/health on a loopback port with PORT=8080. Keep the smoke test independent of Railway credentials and deployments.
 
 Browser BID/PASS messages include the rendered lotId. Opted-in sockets receive CLOCK for countdown-only changes and full snapshots on other transitions. Preserve both credential checks and legacy snapshot delivery. Run `scripts/audit-auction.mjs` (full Mini), `--parallel` (5 and 10 clients), `--network` (delayed delivery and reconnects) and `scripts/audit-performance.mjs` with Node strip-types and Playwright after building. They only target temporary loopback servers.
 

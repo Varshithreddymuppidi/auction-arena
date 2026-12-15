@@ -1,66 +1,58 @@
 name: Deploy to Railway
 
-# Push to main -> run tests + build -> deploy to Railway (only if checks pass).
-# Requires the RAILWAY_TOKEN repository secret (see docs/DEPLOYMENT.md).
-# Note: if Railway's own GitHub auto-deploy is enabled for this service,
-# disable it there so pushes don't deploy twice (once by Railway, once here).
-
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      confirm:
+        description: Confirm approval and that no live auction will be interrupted
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
 
-# Serialize deployments; never cancel a deploy already in flight.
 concurrency:
   group: railway-production
   cancel-in-progress: false
 
 jobs:
-  test:
-    name: Test & Build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run tests
-        run: npm test
-
-      - name: Build production bundle
-        run: npm run build
+  checks:
+    if: github.ref == 'refs/heads/main' && inputs.confirm
+    uses: ./.github/workflows/ci.yml
 
   deploy:
-    name: Deploy to Railway
-    needs: test
+    name: Deploy approved main revision
+    needs: checks
+    if: github.ref == 'refs/heads/main' && inputs.confirm
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 20
+    environment: production
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
-
-      - name: Install Railway CLI
-        run: npm install -g @railway/cli && railway --version
-
-      - name: Deploy to Railway
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install pinned Railway CLI
+        run: npm install --global @railway/cli@5.81.1
+      - name: Reject stale approvals
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          test "$head_sha" = "$GITHUB_SHA"
+      - name: Upload approved revision to Railway
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
           RAILWAY_SERVICE: ${{ vars.RAILWAY_SERVICE }}
           RAILWAY_ENVIRONMENT: ${{ vars.RAILWAY_ENVIRONMENT }}
+        shell: bash
         run: |
-          EXTRA_ARGS=""
-          if [ -n "$RAILWAY_SERVICE" ]; then EXTRA_ARGS="$EXTRA_ARGS --service $RAILWAY_SERVICE"; fi
-          if [ -n "$RAILWAY_ENVIRONMENT" ]; then EXTRA_ARGS="$EXTRA_ARGS --environment $RAILWAY_ENVIRONMENT"; fi
-          railway up --detach $EXTRA_ARGS
+          : "${RAILWAY_TOKEN:?Configure the production environment secret}"
+          args=()
+          if [[ -n "$RAILWAY_SERVICE" ]]; then args+=(--service "$RAILWAY_SERVICE"); fi
+          if [[ -n "$RAILWAY_ENVIRONMENT" ]]; then args+=(--environment "$RAILWAY_ENVIRONMENT"); fi
+          railway up "${args[@]}"

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import { createAuctionServer } from '../server/index.ts'
 import type { ServerMessage } from '../src/domain/types.ts'
@@ -11,39 +11,32 @@ function connectClient(url: string) {
     send: (msg: unknown) => void
   }>((resolve, reject) => {
     const ws = new WebSocket(url)
-    const queue: ServerMessage[] = []
-    const waiters: Array<(msg: ServerMessage) => void> = []
-
+    // Keep credentials separate so a state waiter cannot consume them or vice versa.
+    function inbox<T>() {
+      const queue: T[] = []
+      const waiters: Array<(value: T) => void> = []
+      return {
+        push(value: T) {
+          const waiter = waiters.shift()
+          if (waiter) waiter(value)
+          else queue.push(value)
+        },
+        next: () => queue.length ? Promise.resolve(queue.shift()!) : new Promise<T>(res => waiters.push(res)),
+      }
+    }
+    const credentials = inbox<Extract<ServerMessage, { type: 'PRIVATE_CREDENTIAL' }>>()
+    const states = inbox<ServerMessage>()
     ws.on('message', raw => {
-      const parsed = JSON.parse(raw.toString()) as ServerMessage
-      const waiter = waiters.shift()
-      if (waiter) waiter(parsed)
-      else queue.push(parsed)
+      const message = JSON.parse(raw.toString()) as ServerMessage
+      if (message.type === 'PRIVATE_CREDENTIAL') credentials.push(message)
+      if (message.type === 'ROOM_STATE' || message.type === 'ERROR') states.push(message)
     })
-
-    ws.on('open', () => {
-      resolve({
-        ws,
-        send: msg => ws.send(JSON.stringify(msg)),
-        nextState: async () => {
-          for (;;) {
-            const message = queue.length > 0
-              ? queue.shift()!
-              : await new Promise<ServerMessage>(res => waiters.push(res))
-            if (message.type === 'ROOM_STATE' || message.type === 'ERROR') return message
-          }
-        },
-        nextCredential: async () => {
-          for (;;) {
-            const message = queue.length > 0
-              ? queue.shift()!
-              : await new Promise<ServerMessage>(res => waiters.push(res))
-            if (message.type === 'PRIVATE_CREDENTIAL') return message
-          }
-        },
-      })
-    })
-
+    ws.on('open', () => resolve({
+      ws,
+      send: msg => ws.send(JSON.stringify(msg)),
+      nextState: states.next,
+      nextCredential: credentials.next,
+    }))
     ws.on('error', reject)
   })
 }
@@ -52,14 +45,18 @@ describe('multiplayer WebSocket room server', () => {
   const servers: Array<ReturnType<typeof createAuctionServer>> = []
 
   afterEach(async () => {
-    for (const s of servers) {
+    for (const s of servers.splice(0)) {
+      for (const client of s.wss.clients) client.terminate()
       s.manager.dispose()
       await new Promise<void>(resolve => s.server.close(() => resolve()))
     }
-    servers.length = 0
+    vi.useRealTimers()
   })
 
   it('creates rooms, enforces host-only settings, shares via code, and syncs live bids & chat', async () => {
+    // Keep WebSocket I/O real but freeze the introduction and bidding clocks
+    // until both peers have observed the previous room transition.
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     const srv = createAuctionServer()
     servers.push(srv)
 
@@ -229,6 +226,7 @@ describe('multiplayer WebSocket room server', () => {
     const joinedDuringIntro = await reconnected.nextState()
     await host.nextState()
     expect(joinedDuringIntro).toMatchObject({ state: { introduction: startedHost.state.introduction } })
+    vi.advanceTimersByTime(startedHost.state.introduction!.endsAt - Date.now())
     const liveHost = await host.nextState()
     expect(await reconnected.nextState()).toEqual(liveHost)
     expect(liveHost).toMatchObject({ state: { seconds: startedHost.state.seconds } })

@@ -97,8 +97,8 @@ The browser sends the displayed lotId on each bid and pass. It increases on star
 ## REST API (`/api`)
 - `GET /api/health` — returns `{ ok: true }`
 - `GET /api/rooms/:code` — returns room summary `{ roomCode, phase, mode, participantCount, claimedCount }` (404 if unknown)
-- `GET /api/stats` — aggregate server telemetry (no token needed, no identities): `{ bootTime, uptimeSeconds, totalConnections, activePlayers, activeSockets, activeRooms, matchesCompleted, messagesPerSecond, memoryUsageMB }`
-- `GET /api/stats?detail=1` — the above plus `rooms[]` live detail (`roomCode, phase, mode, lotIndex, leaderId, lastActivityAt, socketCount, participants[]` with `name, isHost, teamId, connected, joinedAt`). **Gated**: requires `Authorization: Bearer <ADMIN_TOKEN>` (or `X-Admin-Token`) when the `ADMIN_TOKEN` env var is set; when it is not set, detail is loopback-only (127.0.0.1/::1) so it works in local dev but cannot be enumerated publicly in prod. Unauthorised detail requests get `401`. Credential hashes/tokens and raw `clientId`s are never included.
+- GET /api/stats returns aggregate counters. All stats require ADMIN_TOKEN via bearer authorization or X-Admin-Token. Missing configuration denies access even from loopback.
+- GET /api/stats?detail=1 adds live room and participant details for authenticated operators. Responses are not cacheable.
 - Rooms are created and mutated exclusively over WebSocket; there is no `POST /api/rooms` endpoint.
 
 ## Monitoring, Telemetry & Live Users
@@ -107,17 +107,17 @@ Four complementary views — use whichever matches the question:
 
 | Question | Where | How |
 | --- | --- | --- |
-| Is the server up? How loaded is it right now? | `GET /api/stats` | `curl https://<domain>/api/stats` — uptime, connections, live players/rooms/sockets, completed matches, msg/s (5s rolling), RSS MB |
-| Who is live, in which room, on which team? | `GET /api/stats?detail=1` | `curl -H "Authorization: Bearer $ADMIN_TOKEN" "https://<domain>/api/stats?detail=1"` (locally with no `ADMIN_TOKEN` set, loopback works without a header) |
+| Server health and load | GET /api/health and GET /api/stats | Public liveness and authenticated counters |
+| Live rooms | GET /api/stats?detail=1 | Administrator access only |
 | Is it healthy over time / should I restart? | Platform logs | A `[METRIC] active_players=… active_rooms=… msg_per_sec=… rss_mb=…` line is logged at most once a minute **and only while players are connected** (`ServerTelemetry.logIfActive` in `server/telemetry.ts`, driven by a 60s timer in `server/index.ts`); the boot line is `Auction Arena multiplayer server listening on …` |
-| How many distinct people/devices use the app, sessions, funnels? | PostHog dashboard (your project) | Client `posthog-js` autocapture + pageview + performance, plus custom events below |
-| Why did the UI crash? | Sentry dashboard (your project) | `@sentry/react` `ErrorBoundary`; `@sentry/node` on the server when `SENTRY_DSN` is set at runtime |
+| Consenting browsers, visits and conversions | PostHog | Explicit Capture API events |
+| Error categories and line numbers | Sentry | Browser and Node error handlers |
 
 **Server telemetry (`server/telemetry.ts`, owned by `RoomManager`)**: `connectionOpened()` on every WS connect, `messageReceived()` on every inbound WS message (incl. `PING`), `matchCompleted()` when a room's phase transitions into `complete` (from both client actions and the lot timers). `activePlayers` counts participants with `connected: true` across all rooms; `activeSockets` counts raw sockets (one participant can hold several). All counters are in-memory — a restart resets them with the rooms.
 
-**Client monitoring (`src/monitoring.ts`)**: `initializeMonitoring()` is called in `src/main.tsx` and the app is wrapped in `MonitoringBoundary`. Both SDKs are **lazy-loaded and fail-closed**: with no keys configured, no monitoring code ships in the bundle at all; with keys, the SDKs load as separate chunks that must never break create/join/play. Custom PostHog events (no names, codes, or credentials): `room_created` / `room_joined` (`{role}`), `auction_started`, `room_left`, `room_error` (`{code}`), `socket_reconnect_scheduled` — enough for a pageview → joined → started funnel. The production `Dockerfile` declares `ARG POSTHOG_KEY/POSTHOG_HOST/SENTRY_DSN` in its build stage so those build-time keys can be passed in (`docker build --build-arg …` or same-named platform service variables); `ADMIN_TOKEN` is runtime-only and is never a build arg.
+CREATE_ROOM and JOIN_ROOM accept optional auctionMetrics. RoomManager sends AUCTION_METRIC with event auction_started or auction_completed and the number of claimed franchises to one opted-in host socket on lobby to live or entry into complete. No event is replayed on reconnection. A missing host can cause undercounting. ServerTelemetry counts all completed auctions independently. Connection analytics distinguish one outcome per manual join from automatic reconnects.
 
-**Env vars** (see DEPLOYMENT.md for the full table; non-technical step-by-step setup in [`MONITORING-SETUP.md`](MONITORING-SETUP.md)): `POSTHOG_KEY` / `POSTHOG_HOST` and the client half of `SENTRY_DSN` are **build-time** — `vite.config.ts` inlines them via `define` (`loadEnv(..., '')`, so *not* `VITE_`-prefixed), meaning they must be present when `npm run build` runs; setting them only at runtime does nothing until a rebuild. `SENTRY_DSN` is additionally read by the server at runtime. `ADMIN_TOKEN` is runtime-only.
+src/analytics.ts sends only allowlisted opt-in events. Static documents do not run analytics. src/monitoring.ts keeps a stable error boundary and lazy-loads browserErrors.ts. Both Sentry clients use src/domain/errorPrivacy.ts. See [activation and tests](MONITORING-SETUP.md).
 
 ## Dev & Production
 - **Dev** (`npm run dev`, `scripts/dev.mjs`): starts the Node multiplayer server on `PORT=3001` and Vite on `0.0.0.0:5173`. Vite proxies `/api` and `/ws` to `http://127.0.0.1:3001`, so same-origin WebSocket works across LAN/mobile devices.
@@ -130,7 +130,7 @@ Four complementary views — use whichever matches the question:
 - **Single-instance only**: rooms/sockets/timers are in-memory (`RoomManager`). Never scale replicas and never deploy the backend to serverless (e.g. Vercel Functions) — see DEPLOYMENT.md for why.
 - Restarts/redeploys drop live rooms; deploy between auctions.
 - LAN testing note: if the app loads on the host but times out on phones, check the host firewall first (`sudo ufw allow 3001/tcp`) — self-connections succeed even when inbound LAN traffic is dropped.
-- **CI/CD**: `.github/workflows/deploy-railway.yml` runs tests + build on push to `main` and, only if green, deploys via the Railway CLI (`railway up`, needs the `RAILWAY_TOKEN` secret). Disable Railway's native GitHub auto-deploy when using the workflow, or pushes will deploy twice. Setup/troubleshooting: [`DEPLOYMENT.md`](DEPLOYMENT.md) → “CI/CD”.
+- **CI and releases** GitHub runs .github/workflows/ci.yml and codeql.yml for pull requests, merge groups and main pushes. CI uses .node-version and the lockfile. npm run typecheck covers src, server, tests and Vite configuration. npm test serializes files, preserving all assertions. CI builds the production image, runs it with PORT=8080 and requires HTTP 200 and a true ok field from /api/health on loopback. The runner removes the container on exit. deploy-railway.yml requires an approved manual main dispatch, repeats CI, uses the production environment and checks the revision before upload. Disable native Railway auto-deploy. See [deployment safeguards](DEPLOYMENT.md).
 
 ## Changelog
 

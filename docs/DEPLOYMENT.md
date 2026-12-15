@@ -80,24 +80,18 @@ TLS termination (Railway/Render/Fly/Caddy) works with no code change.
 | Var | When | Required? | Notes |
 | --- | --- | --- | --- |
 | `PORT` (default `3001`), `HOST` (default `0.0.0.0`) | Runtime | No (platform sets `PORT`) | Read by `server/index.ts` |
-| `ADMIN_TOKEN` | Runtime | Recommended in prod | Gates `GET /api/stats?detail=1` (live rooms/users). Send as `Authorization: Bearer <token>` or `X-Admin-Token`. If unset, detail is **loopback-only** — fine locally, but remote checks will 401. Aggregate `/api/stats` (counts only) needs no token either way |
-| `POSTHOG_KEY`, `POSTHOG_HOST` | **Build time** | No (monitoring off when unset) | Inlined into the frontend bundle by `vite.config.ts` `define` at `npm run build`. Setting them only as runtime vars does nothing — they must be present during the build, and changing them requires a rebuild/redeploy. The `Dockerfile` build stage declares `ARG POSTHOG_KEY/POSTHOG_HOST/SENTRY_DSN`, so Railway service variables of the same names (or `docker build --build-arg POSTHOG_KEY=…`) reach the build. Unset ⇒ no PostHog code ships at all |
-| `SENTRY_DSN` | **Build time + runtime** | No | Same var, both sides: build-time for the browser SDK (`@sentry/react`), runtime for the server SDK (`@sentry/node`, init in `server/index.ts`). For Railway-with-Dockerfile deploys, set it in both places so the image build sees it and the running process sees it |
+| ADMIN_TOKEN | Runtime | Required for stats | Both stats routes return 401 without valid authentication, including loopback. Keep this secret out of builds. |
+| POSTHOG_KEY, POSTHOG_HOST | Production build | Optional | Enables entry-screen opt-in. See [monitoring setup](MONITORING-SETUP.md). |
+| SENTRY_FRONTEND_DSN, SENTRY_BACKEND_DSN | Browser build and server runtime respectively | Optional | SENTRY_DSN is the legacy fallback for each. Set NODE_ENV=production on the server. |
 
 The keys are *not* `VITE_`-prefixed — `vite.config.ts` uses `loadEnv(mode, cwd, '')`. Monitoring is fail-closed everywhere: missing keys, blocked SDKs, or ad-blockers never affect room creation, bidding, or chat.
 
 ## Option A — Railway (recommended, least setup)
 
-1. Push this repo to GitHub (Railway deploys from Git).
-2. Railway → New Project → Deploy from GitHub repo → select this repo.
-3. In the service **Settings**:
-   - **Build Command:** `npm run build`
-   - **Start Command:** `npm run server`
-   - **Healthcheck Path:** `/api/health`
-   - Networking → Generate Domain (gives `https://<app>.up.railway.app`).
-4. Railway injects `PORT` automatically; do not set replicas > 1.
-5. Deploy, then smoke-test (see checklist below) using the generated domain from
-   two different devices/networks.
+1. Use the existing Railway service. For a new setup create an empty service and select the Dockerfile builder.
+2. Disable the Railway GitHub source integration or its automatic deployments before pushing. A push must never restart a live auction.
+3. Use the Dockerfile start command, health check path /api/health and a public domain. Railway supplies PORT. Keep exactly one replica.
+4. Configure the production environment and manual release workflow below. Smoke-test from two devices after an approved release.
 
 Notes: Railway’s hobby tier is enough for testing; persistent running keeps rooms
 alive. If the service sleeps/restarts, active rooms are lost (constraint #5).
@@ -109,7 +103,7 @@ A production `Dockerfile` + `.dockerignore` are committed at the repo root
 `src/data/`, `dist/`, and production dependencies — `ws` plus `@sentry/node`
 for the optional server error reporting). Note the build stage runs
 `npm run build` inside the image and declares `ARG POSTHOG_KEY`,
-`ARG POSTHOG_HOST`, `ARG SENTRY_DSN`: pass build-time monitoring keys as
+ARG POSTHOG_HOST, ARG SENTRY_FRONTEND_DSN and ARG SENTRY_DSN. Pass browser settings as
 build args (`docker build --build-arg POSTHOG_KEY=phc_… .`, or same-named
 Railway service variables), or the deployed bundle ships with client
 monitoring off. `ADMIN_TOKEN` is runtime-only and must never be a build arg.
@@ -143,7 +137,7 @@ always-on instance for real games.
 1. Node 22+, `git clone`, `npm ci`, `npm run build`.
 2. Run under systemd: `PORT=3001 HOST=0.0.0.0 node --experimental-strip-types server/index.ts`
    (restart on failure, start on boot). Put runtime vars (`ADMIN_TOKEN`,
-   `SENTRY_DSN`) in the unit's `Environment=` lines; build-time monitoring keys
+   SENTRY_BACKEND_DSN and NODE_ENV=production) in the service environment. Browser settings
    must be set before `npm run build` (see *Environment variables*).
 3. Put Caddy (automatic HTTPS) or Nginx+TLS in front, proxying `/ws` (WebSocket
    upgrade) and `/` to `127.0.0.1:3001`. Example Caddyfile:
@@ -156,62 +150,33 @@ always-on instance for real games.
 
 4. Open only 80/443 in the host firewall; the Node port stays private.
 
-## CI/CD — GitHub Actions auto-deploy to Railway
+## GitHub CI and security
 
-Workflow: **`.github/workflows/deploy-railway.yml`**
+CI runs on every pull request, main push and merge queue revision. It cancels superseded checks for the same ref. The Verify Auction Arena job uses Node 22 from .node-version, caches the npm download cache by lockfile, runs npm ci, npm run typecheck, npm test, npm run build and npm audit --audit-level=high. High or critical advisories and registry failures fail the check. Investigate advisories before changing the lockfile. No production secrets are needed.
 
-```
-push to main ──► Test & Build job (npm ci → npm test → npm run build)
-                     │ passes only
-                     ▼
-                 Deploy job ──► railway up --detach ──► Railway build (Dockerfile) ──► production
-```
+The type check includes server and test code in addition to the frontend. The production build retains the browser's original target. Vitest runs files sequentially to reduce timer contention without retries or relaxed timeouts. Integration tests use real sockets, independent state and credential queues and explicit clock advancement. A failed assertion cannot leave a connected peer blocking teardown.
 
-- Triggers on every push to `main` (and manually via **Actions → Deploy to Railway → Run workflow**).
-- The deploy job only runs if tests + build pass, and only from `main`.
-- Deploys are serialized (`concurrency` group, never cancelled mid-flight).
-- Uses the committed `Dockerfile`, so CI deploys build the same image tested locally.
+CodeQL advanced setup scans JavaScript and TypeScript on the same Git events and weekly on Tuesday. It uses no application build or deployment credentials. Dependabot checks npm and GitHub Actions each Monday. Review its pull requests like any other change. All Actions are pinned to release commit IDs. Review the pinned Railway CLI in the manual release workflow separately.
 
-### One-time setup (required)
+### Repository owner checklist
 
-1. In Railway, open your project → **Settings → Tokens → Create token**
-   (a *project* token is scoped to this project/environment — simplest for CI).
-2. In GitHub, open this repo → **Settings → Secrets and variables → Actions → New repository secret**:
-   - Name: `RAILWAY_TOKEN` — Value: the token from step 1.
-3. Optional (only if the project has multiple services/environments): add
-   repository **variables** `RAILWAY_SERVICE` and/or `RAILWAY_ENVIRONMENT`
-   (Settings → Secrets and variables → Actions → Variables tab). Leave unset
-   for a single-service project using a project token.
-4. **Avoid double deploys:** if Railway's own GitHub auto-deploy is also enabled
-   for the service, each push will deploy twice (once by Railway, once by this
-   workflow, racing each other). Pick one driver:
-   - *This workflow (recommended here):* in Railway, turn off the GitHub
-     auto-deploy/webhook for the service (Service → Settings → Source), or
-   - *Railway native:* delete/disable this workflow file and let Railway deploy
-     on push by itself (but then tests no longer gate the deploy).
+1. Before the first push, disable Railway source auto-deployment and check for any other production webhooks. The old workflow on main deploys on push. Ensure the replacement is included in the first merge. Keep the token out of repository-wide secrets.
+2. In Settings > Actions > General, allow the required GitHub-owned actions. Use read-only default workflow permissions. Keep write tokens and secrets unavailable to fork pull requests. Review workflow changes carefully.
+3. In Settings > security settings for code security, enable dependency graph, Dependabot alerts, security updates, secret scanning and push protection where available without extra charges. Use CodeQL advanced setup with the checked-in workflow. Disable conflicting default setup before switching. Review results under Security > Code scanning. If repository visibility changes, check eligibility before enabling any paid feature.
+4. Run a pull request to register check names. In Settings > Rules > Rulesets create an active branch ruleset for main. Require pull requests, current branches, resolved conversations and successful status checks **Verify Auction Arena** and **Analyze JavaScript and TypeScript** from GitHub Actions. Select names actually reported by GitHub. Require CodeQL code scanning results with a high-or-greater security threshold where available. A successful analysis alone does not enforce a findings threshold.
+5. Block force pushes and deletion, restrict bypasses and require one independent approval with stale approvals dismissed when another maintainer is available. A solo maintainer must arrange a reviewer before requiring independent reviews. Protect workflow and deployment changes with code owner review if configured. Verify a failing PR is blocked. No automatic merging is configured.
 
-### Verifying it works
+### Manual Railway release
 
-1. Push any commit to `main`.
-2. GitHub → **Actions** tab: “Deploy to Railway” should run — Test & Build, then Deploy.
-3. Railway dashboard → your service → Deployments: a new deployment appears and goes live.
-4. Open the production URL on a phone and confirm the new build is serving.
-
-### Troubleshooting
-
-- `RAILWAY_TOKEN` empty / “project not found”: the secret is missing or the
-  token was deleted/rotated — recreate it (step 1–2 above). Account tokens
-  additionally need `--project`/`--environment`; project tokens do not.
-- Deploy job passes but production didn’t change: check Railway → Deployments
-  for a failed build (the image build itself is validated by the Test & Build
-  job only for `npm test`/`npm run build`, not the Docker build) and confirm
-  only one of the two drivers in step 4 above is active.
-- Remember constraint #5: every deploy restarts the single instance and drops
-  live rooms — push deploys between auctions.
+1. In Settings > Environments create production. Restrict deployment branches to main. Configure required reviewers and prevent self-review where supported. Without environment protection a manual dispatch is a human confirmation only. Keep a separate release approval record. Remove any legacy repository-wide RAILWAY_TOKEN after migrating it.
+2. Store a scoped Railway production project token in the production environment secret RAILWAY_TOKEN. Set RAILWAY_SERVICE and RAILWAY_ENVIRONMENT as environment variables for the intended destination. Keep ADMIN_TOKEN and backend secrets exclusively in Railway runtime settings. Never include them in workflow inputs, logs or build arguments.
+3. Confirm the intended main commit has green CI and reviewed security results. Check authenticated room statistics and arrange a quiet window with hosts. Rooms and in-flight auctions are lost on restart. Obtain explicit release approval.
+4. In Actions > Deploy to Railway > Run workflow select main and confirm the maintenance window. The job repeats CI without secrets. The environment reviewer should recheck that rooms are idle before approval. An outdated main revision is rejected before upload. If main advanced, review the new commit and start over.
+5. Check Railway deployment status, then run the smoke tests below. Only manual dispatch can start this workflow. GitHub environment and branch rules require setup outside this repository.
 
 ## Pre-deploy checklist
 
-- [ ] `npm test` passes (31 tests: auction engine + multiplayer/credential guardrails + telemetry/`/api/stats`)
+- [ ] npm run typecheck, npm test and dependency audit pass.
 - [ ] `npm run build` passes (type-check + Vite build)
 - [ ] Production mode smoke-tested locally: `npm run build && npm run server`,
       open `http://localhost:3001`, create a room, join from a second
@@ -222,7 +187,7 @@ push to main ──► Test & Build job (npm ci → npm test → npm run build)
 
 ## Post-deploy smoke test (do all of these on the public URL)
 
-1. `https://<domain>/api/health` returns `{"ok": true}`, and `https://<domain>/api/stats` returns the aggregate counters (`activeRooms`, `activePlayers`, `uptimeSeconds`, …). With `ADMIN_TOKEN` (or a loopback call when unset), `GET /api/stats?detail=1` additionally lists live rooms/users; without a required token it must return `401`.
+1. Verify GET /api/health returns 200. Both GET /api/stats and GET /api/stats?detail=1 require a valid token. Anonymous requests must return 401.
 2. On a phone **on mobile data (different network)**: open the site, create a room.
 3. From a second device: open the invite link (`?room=CODE`), join, claim a
    different franchise in the lobby.
@@ -235,25 +200,19 @@ push to main ──► Test & Build job (npm ci → npm test → npm run build)
 ## Operations
 
 - **Live telemetry (start here):**
-  - Aggregate (no token, no identities): `curl https://<domain>/api/stats`
+  - Aggregate counters require an authenticated GET /api/stats request.
     → `bootTime, uptimeSeconds, totalConnections, activePlayers, activeSockets,
     activeRooms, matchesCompleted, messagesPerSecond, memoryUsageMB`.
-  - Live rooms & users: `curl -H "Authorization: Bearer $ADMIN_TOKEN" "https://<domain>/api/stats?detail=1"`
+  - Live rooms and users require an authenticated GET /api/stats?detail=1 request.
     → per-room `phase/mode/lotIndex/leaderId/lastActivityAt/socketCount` and
     `participants[]` (`name, isHost, teamId, connected, joinedAt`). Credentials,
-    credential hashes, and raw client IDs are never exposed. With no
-    `ADMIN_TOKEN` configured, detail works from loopback only (local checks).
+    credential hashes and raw client IDs are excluded. Without ADMIN_TOKEN,
+    all statistics requests fail closed.
 - **Logs:** platform log stream shows `Auction Arena multiplayer server listening…`
   on boot, then a `[METRIC] active_players=… active_rooms=… msg_per_sec=… rss_mb=…`
   line at most once a minute while players are connected (silent when idle);
   per-room errors are returned to clients as `ERROR` WS messages.
-- **Product analytics / errors (optional, key-gated):** with `POSTHOG_KEY` set at
-  build time, distinct users/sessions/funnels and the `room_created` /
-  `room_joined` / `room_left` / `room_error` / `socket_reconnect_scheduled`
-  events appear in your PostHog project; with `SENTRY_DSN` set, browser errors
-  (via the app `ErrorBoundary`) and server errors appear in your Sentry project.
-  Unset keys ship no monitoring code and change nothing else. See
-  [`ARCHITECTURE.md`](ARCHITECTURE.md) → *Monitoring, Telemetry & Live Users*.
+- See [monitoring setup](MONITORING-SETUP.md) for consent, dashboard definitions, Sentry activation and verification.
 - **Rollback:** redeploy the previous Git commit (Railway/Fly keep prior images;
   VPS: `git checkout <prev>` + rebuild + restart). Active rooms are lost either
   way — see constraint #5.
